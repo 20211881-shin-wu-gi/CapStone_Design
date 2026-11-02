@@ -1,0 +1,657 @@
+﻿using System;
+using System.Drawing;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Forms;
+
+namespace MSIRiskAnalyzer;
+
+public class AnalyzerForm : Form
+{
+    private static readonly Color Background = Color.FromArgb(11, 18, 32);
+    private static readonly Color Surface = Color.FromArgb(23, 35, 56);
+    private static readonly Color TextPrimary = Color.FromArgb(248, 250, 252);
+    private static readonly Color TextMuted = Color.FromArgb(148, 163, 184);
+    private static readonly Color Accent = Color.FromArgb(96, 165, 250);
+    private static readonly Color Warning = Color.FromArgb(251, 191, 36);
+
+    private readonly Label fileNameValue;
+    private readonly Label productValue;
+    private readonly Label riskValue;
+    private readonly Label writableValue;
+    private readonly Label verificationValue;
+    private readonly Label actionNameValue;
+    private readonly Label actionTypeValue;
+    private readonly Label executionValue;
+    private readonly Label impersonationValue;
+    private readonly Label reasonValue;
+    private readonly TextBox resultBox;
+    private string selectedMsiPath = "";
+
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint MsiOpenDatabase(
+        string databasePath, IntPtr persist, out IntPtr database);
+
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint MsiDatabaseOpenView(
+        IntPtr database, string query, out IntPtr view);
+
+    [DllImport("msi.dll")]
+    private static extern uint MsiViewExecute(IntPtr view, IntPtr record);
+
+    [DllImport("msi.dll")]
+    private static extern uint MsiViewFetch(IntPtr view, out IntPtr record);
+
+    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
+    private static extern uint MsiRecordGetString(
+        IntPtr record, uint field, StringBuilder value, ref uint size);
+
+    [DllImport("msi.dll")]
+    private static extern int MsiRecordGetInteger(IntPtr record, uint field);
+
+    [DllImport("msi.dll")]
+    private static extern uint MsiCloseHandle(IntPtr handle);
+
+    public AnalyzerForm()
+    {
+        Text = "MSI Security Analyzer";
+        ClientSize = new Size(1200, 920);
+        MinimumSize = new Size(1100, 800);
+        StartPosition = FormStartPosition.CenterScreen;
+        BackColor = Background;
+        ForeColor = TextPrimary;
+        Font = new Font("Malgun Gothic", 10);
+        AutoScroll = true;
+
+        var header = new Panel
+        {
+            Location = new Point(30, 20),
+            Size = new Size(1140, 75),
+            BackColor = Background
+        };
+
+        var title = new Label
+        {
+            Text = "◆  MSI Security Analyzer",
+            Font = new Font("Segoe UI", 22, FontStyle.Bold),
+            ForeColor = TextPrimary,
+            Location = new Point(0, 0),
+            AutoSize = true
+        };
+
+        var subTitle = new Label
+        {
+            Text = "SECURITY ASSESSMENT CONSOLE",
+            Font = new Font("Segoe UI", 9),
+            ForeColor = TextMuted,
+            Location = new Point(43, 48),
+            AutoSize = true
+        };
+
+        header.Controls.Add(title);
+        header.Controls.Add(subTitle);
+        Controls.Add(header);
+
+        var filePanel = MakePanel(30, 105, 1140, 115);
+        AddLabel(filePanel, "분석 대상 파일", 20, 12, 10, TextMuted);
+
+        fileNameValue = AddLabel(
+            filePanel, "선택된 MSI 파일 없음",
+            20, 40, 15, TextPrimary, true);
+
+        productValue = AddLabel(
+            filePanel, "MSI 파일을 선택하면 제품 정보가 표시됩니다.",
+            20, 77, 9, TextMuted);
+
+        var selectButton = new Button
+        {
+            Text = "MSI 파일 선택",
+            Location = new Point(930, 38),
+            Size = new Size(185, 43),
+            BackColor = Color.FromArgb(37, 99, 235),
+            ForeColor = Color.White,
+            Font = new Font("Malgun Gothic", 10, FontStyle.Bold),
+            FlatStyle = FlatStyle.Flat,
+            Cursor = Cursors.Hand
+        };
+
+        selectButton.FlatAppearance.BorderSize = 0;
+        selectButton.Click += (_, _) => SelectMsi();
+        filePanel.Controls.Add(selectButton);
+
+        var sysmonButton = new Button
+        {
+            Text = "Sysmon 이벤트 조회",
+            Location = new Point(730, 38),
+            Size = new Size(185, 43),
+            BackColor = Color.FromArgb(51, 65, 85),
+            ForeColor = Color.White,
+            Font = new Font("Malgun Gothic", 9, FontStyle.Bold),
+            FlatStyle = FlatStyle.Flat,
+            Cursor = Cursors.Hand
+        };
+
+        sysmonButton.FlatAppearance.BorderSize = 0;
+        sysmonButton.Click += (_, _) => { using var window = new SysmonForm(); window.ShowDialog(this); };
+        filePanel.Controls.Add(sysmonButton);
+
+        var logButton = new Button
+        {
+            Text = "MSI 로그 분석",
+            Location = new Point(530, 38),
+            Size = new Size(185, 43),
+            BackColor = Color.FromArgb(51, 65, 85),
+            ForeColor = Color.White,
+            Font = new Font("Malgun Gothic", 9, FontStyle.Bold),
+            FlatStyle = FlatStyle.Flat,
+            Cursor = Cursors.Hand
+        };
+
+        logButton.FlatAppearance.BorderSize = 0;
+        logButton.Click += (_, _) =>
+        {
+            using var window = new MsiLogForm(selectedMsiPath);
+            window.ShowDialog(this);
+        };
+
+        filePanel.Controls.Add(logButton);
+
+        var riskPanel = MakePanel(30, 240, 360, 125);
+        var writablePanel = MakePanel(405, 240, 360, 125);
+        var verificationPanel = MakePanel(780, 240, 390, 125);
+
+        riskValue = AddStatusCard(riskPanel, "위험 판정");
+        writableValue = AddStatusCard(writablePanel, "사용자 쓰기 권한");
+        verificationValue = AddStatusCard(verificationPanel, "실행 검증");
+
+        var actionPanel = MakePanel(30, 385, 1140, 170);
+        AddLabel(actionPanel, "CustomAction 분석", 20, 15, 13, TextPrimary, true);
+
+        AddLabel(actionPanel, "Action Name", 20, 62, 9, TextMuted);
+        AddLabel(actionPanel, "Action Type", 410, 62, 9, TextMuted);
+        AddLabel(actionPanel, "Execution Mode", 690, 62, 9, TextMuted);
+        AddLabel(actionPanel, "Impersonation", 910, 62, 9, TextMuted);
+
+        actionNameValue = AddLabel(
+            actionPanel, "-", 20, 92, 12, TextPrimary, true);
+
+        actionTypeValue = AddLabel(
+            actionPanel, "-", 410, 92, 12, TextPrimary, true);
+
+        executionValue = AddLabel(
+            actionPanel, "-", 690, 92, 12, TextPrimary, true);
+
+        impersonationValue = AddLabel(
+            actionPanel, "-", 910, 92, 12, TextPrimary, true);
+
+        var reasonPanel = MakePanel(30, 575, 1140, 125);
+        AddLabel(reasonPanel, "위험 분석 근거", 20, 15, 13, TextPrimary, true);
+
+        reasonValue = AddLabel(
+            reasonPanel,
+            "분석할 MSI 파일을 선택해 주세요.",
+            20, 53, 10, TextMuted);
+
+        reasonValue.MaximumSize = new Size(1090, 60);
+        reasonValue.AutoSize = true;
+
+        var logPanel = MakePanel(30, 720, 1140, 410);
+        AddLabel(logPanel, "상세 분석 로그", 20, 10, 11, TextPrimary, true);
+
+        resultBox = new TextBox
+        {
+            Multiline = true,
+            ReadOnly = true,
+            ScrollBars = ScrollBars.Both,
+            WordWrap = false,
+            Font = new Font("Consolas", 9),
+            Location = new Point(20, 42),
+            Size = new Size(1100, 350),
+            BackColor = Color.FromArgb(15, 23, 42),
+            ForeColor = Color.FromArgb(203, 213, 225),
+            BorderStyle = BorderStyle.None
+        };
+
+        logPanel.Controls.Add(resultBox);
+    }
+
+    private void ShowSysmonEvents()
+    {
+        try
+        {
+            var events = SysmonAnalyzer.GetRecentEvents(200);
+            var output = new StringBuilder();
+
+            output.AppendLine("========== SYSMON PROCESS EVENTS ==========");
+            output.AppendLine($"Matched Events: {events.Count}");
+            output.AppendLine();
+
+            foreach (var item in events)
+            {
+                output.AppendLine($"Time    : {item.Timestamp:yyyy-MM-dd HH:mm:ss}");
+                output.AppendLine($"Image   : {item.Image}");
+                output.AppendLine($"User    : {item.User}");
+                output.AppendLine($"Command : {item.CommandLine}");
+                output.AppendLine($"Parent  : {item.ParentImage}");
+                output.AppendLine($"GUID    : {item.ProcessGuid}");
+                output.AppendLine(new string('-', 65));
+            }
+
+            if (events.Count == 0)
+                output.AppendLine("No matching events found in the latest 200 Sysmon process events.");
+
+            resultBox.Text = output.ToString();
+        }
+        catch (Exception ex)
+        {
+            resultBox.Text =
+                "Sysmon 이벤트 조회 실패:\r\n" + ex.Message;
+        }
+    }
+    private Panel MakePanel(int x, int y, int width, int height)
+    {
+        var panel = new Panel
+        {
+            Location = new Point(x, y),
+            Size = new Size(width, height),
+            BackColor = Surface
+        };
+
+        Controls.Add(panel);
+        return panel;
+    }
+
+    private static Label AddLabel(
+        Control parent, string text, int x, int y,
+        float fontSize, Color color, bool bold = false)
+    {
+        var label = new Label
+        {
+            Text = text,
+            Location = new Point(x, y),
+            AutoSize = true,
+            ForeColor = color,
+            Font = new Font(
+                "Malgun Gothic",
+                fontSize,
+                bold ? FontStyle.Bold : FontStyle.Regular)
+        };
+
+        parent.Controls.Add(label);
+        return label;
+    }
+
+    private Label AddStatusCard(Panel panel, string heading)
+    {
+        AddLabel(panel, heading, 20, 18, 10, TextMuted);
+
+        return AddLabel(
+            panel, "분석 전", 20, 55, 20, TextPrimary, true);
+    }
+
+    private void SelectMsi()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Filter = "Windows Installer (*.msi)|*.msi",
+            Title = "분석할 MSI 파일 선택"
+        };
+
+        if (dialog.ShowDialog() != DialogResult.OK)
+            return;
+
+        selectedMsiPath = dialog.FileName;
+        fileNameValue.Text = Path.GetFileName(dialog.FileName);
+        productValue.Text = "분석 중...";
+        riskValue.Text = "분석 중";
+        writableValue.Text = "분석 중";
+        verificationValue.Text = "NOT VERIFIED";
+        actionNameValue.Text = "-";
+        actionTypeValue.Text = "-";
+        executionValue.Text = "-";
+        impersonationValue.Text = "-";
+        reasonValue.Text = "분석 중...";
+        resultBox.Clear();
+
+        try
+        {
+            uint status = MsiOpenDatabase(
+                dialog.FileName, IntPtr.Zero, out IntPtr database);
+
+            if (status != 0)
+                throw new Exception($"MSI 열기 실패: {status}");
+
+            try
+            {
+                string product = GetProperty(database, "ProductName");
+                string version = GetProperty(database, "ProductVersion");
+                string manufacturer = GetProperty(database, "Manufacturer");
+
+                productValue.Text =
+                    $"{product}  |  v{version}  |  {manufacturer}";
+
+                var output = new StringBuilder();
+                output.AppendLine($"File: {dialog.FileName}");
+                output.AppendLine($"Product: {product} ({version})");
+                output.AppendLine();
+
+                string query =
+                    "SELECT `Action`, `Type`, `Source`, `Target` FROM `CustomAction`";
+
+                int tableStatus =
+                    MsiDatabaseIsTablePersistent(database, "CustomAction");
+
+                bool hasCustomActionTable = tableStatus == 1;
+
+                output.AppendLine(
+                    $"CustomAction table status: {tableStatus}");
+
+                IntPtr view = IntPtr.Zero;
+
+                if (hasCustomActionTable)
+                {
+                    status = MsiDatabaseOpenView(database, query, out view);
+
+                    if (status != 0)
+                        throw new Exception($"CustomAction 조회 실패: {status}");
+                }
+                else
+                {
+                    output.AppendLine("CustomAction table: NOT PRESENT");
+                    output.AppendLine("No CustomAction entries to analyze.");
+                    output.AppendLine();
+                }
+
+                bool potentialFound = false;
+            bool canaryVerified = false;
+            CanaryVerificationResult? canaryEvidence = null;
+                bool writableFound = false;
+                int count = 0;
+
+                if (hasCustomActionTable)
+                try
+                {
+                    status = MsiViewExecute(view, IntPtr.Zero);
+
+                    if (status != 0)
+                        throw new Exception($"CustomAction 실행 실패: {status}");
+
+                    while ((status = MsiViewFetch(view, out IntPtr record)) == 0)
+                    {
+                        try
+                        {
+                            string action = ReadString(record, 1);
+                            int type = MsiRecordGetInteger(record, 2);
+                            string source = ReadString(record, 3);
+                            string target = ReadString(record, 4);
+
+                            bool deferred = (type & 1024) != 0;
+                            bool noImpersonate = (type & 2048) != 0;
+
+                            if (count == 0)
+                            {
+                                actionNameValue.Text = action;
+                                actionTypeValue.Text = type.ToString();
+                                executionValue.Text =
+                                    deferred ? "Deferred" : "Immediate";
+                                impersonationValue.Text =
+                                    noImpersonate ? "NoImpersonate" : "Default";
+                            }
+
+                            output.AppendLine($"Action: {action}");
+                            output.AppendLine($"Type: {type}");
+                            output.AppendLine($"Source: {source}");
+                            output.AppendLine($"Target: {target}");
+                            output.AppendLine(
+                                $"Condition: {GetActionCondition(database, action)}");
+
+                            if (deferred && noImpersonate)
+                            {
+                                AnalysisResult analysis =
+                                    StructuredRiskAnalyzer.Analyze(
+                                        dialog.FileName,
+                                        product,
+                                        version,
+                                        action,
+                                        type,
+                                        target);
+
+                                output.AppendLine(analysis.Evidence);
+
+                                if (analysis.Risk == RiskStatus.Potential)
+                                    potentialFound = true;
+
+                                if (analysis.Acl == AclStatus.Detected)
+                                    writableFound = true;
+
+                                if (analysis.Risk == RiskStatus.Potential ||
+                                    analysis.Risk == RiskStatus.ReviewRequired)
+                                {
+                                    string evidencePath =
+                                        @"C:\ProgramData\MSI-Security-Lab\CanaryEvidence\execution.json";
+
+                                    string installLogPath = Path.Combine(
+                                        Path.GetDirectoryName(dialog.FileName) ?? "",
+                                        "canary-install-verification.log");
+
+                                    CanaryVerificationResult verification =
+                                        CanaryVerifier.Verify(dialog.FileName, target, evidencePath, installLogPath);
+
+                                    if (verification.Verified)
+                                    {
+                                        canaryVerified = true;
+                                        canaryEvidence = verification;
+
+                                        output.AppendLine("[CANARY LAB VERIFICATION]");
+                                        output.AppendLine("Status: HISTORICAL EXECUTION VERIFIED");
+                                        output.AppendLine(
+                                            $"Execution User: {verification.ExecutionUser}");
+                                        output.AppendLine(
+                                            $"Execution Time: {verification.ExecutionTime}");
+                                        output.AppendLine(
+                                            $"Script Path: {verification.ScriptPath}");
+                                    }
+                                }
+                            }
+
+                            output.AppendLine(new string('-', 65));
+                            count++;
+                        }
+                        finally
+                        {
+                            MsiCloseHandle(record);
+                        }
+                    }
+
+                    if (status != 259)
+                        throw new Exception($"CustomAction 조회 오류: {status}");
+                }
+                finally
+                {
+                    MsiCloseHandle(view);
+                }
+
+                riskValue.Text = potentialFound
+                    ? "POTENTIAL"
+                    : count == 0
+                        ? "NOT DETECTED"
+                        : "REVIEW REQUIRED";
+
+                riskValue.ForeColor = potentialFound
+                    ? Warning
+                    : TextMuted;
+
+                writableValue.Text = writableFound
+                    ? "DETECTED"
+                    : "NOT CONFIRMED";
+
+                writableValue.ForeColor = writableFound
+                    ? Warning
+                    : TextMuted;
+
+                verificationValue.Text = canaryVerified
+                    ? "HISTORICAL VERIFIED"
+                    : "NOT VERIFIED";
+
+                verificationValue.ForeColor = canaryVerified
+                    ? Color.FromArgb(248, 113, 113)
+                    : TextMuted;
+
+                reasonValue.Text = potentialFound
+                    ? "현재 위험 조건 탐지: 고권한 CustomAction이 일반 사용자 쓰기 가능 스크립트 경로를 참조합니다."
+                      + (canaryVerified
+                          ? " 과거 실험에서 SYSTEM 실행도 확인되었습니다."
+                          : " 실제 실행 여부는 별도 검증이 필요합니다.")
+                    : canaryVerified
+                    ? "현재 ACL 검사에서 일반 사용자 쓰기 권한이 확인되지 않았습니다. 과거 관리자 승인 설치에서 SYSTEM 실행 이력은 존재합니다."
+                    : count == 0
+                        ? "분석 대상 MSI에서 CustomAction이 발견되지 않았습니다. 현재 검사 범위에서 해당 위험 조건이 탐지되지 않았습니다."
+                        : "현재 분석 규칙으로 잠재 위험을 확정하지 못했습니다. 추가 검토가 필요합니다.";
+
+                output.AppendLine($"Total CustomActions: {count}");
+                output.AppendLine(
+                    canaryVerified
+                        ? "Verification: HISTORICAL EXECUTION VERIFIED"
+                        : "Verification: NOT VERIFIED");
+                resultBox.Text = output.ToString();
+            }
+            finally
+            {
+                MsiCloseHandle(database);
+            }
+        }
+        catch (Exception ex)
+        {
+            riskValue.Text = "ERROR";
+            riskValue.ForeColor = Color.FromArgb(248, 113, 113);
+            writableValue.Text = "UNKNOWN";
+            verificationValue.Text = "NOT VERIFIED";
+            reasonValue.Text = "분석 중 오류가 발생했습니다.";
+            resultBox.Text = ex.ToString();
+        }
+    }
+
+    [System.Runtime.InteropServices.DllImport(
+        "msi.dll",
+        CharSet = System.Runtime.InteropServices.CharSet.Unicode,
+        EntryPoint = "MsiDatabaseIsTablePersistentW")]
+    private static extern int MsiDatabaseIsTablePersistent(
+        IntPtr database,
+        string tableName);
+    private static string GetActionCondition(IntPtr database, string action)
+    {
+        string query =
+            $"SELECT `Condition` FROM `InstallExecuteSequence` WHERE `Action`='{action.Replace("'", "''")}'";
+
+        uint status = MsiDatabaseOpenView(database, query, out IntPtr view);
+
+        if (status != 0)
+            return "(not found)";
+
+        try
+        {
+            status = MsiViewExecute(view, IntPtr.Zero);
+
+            if (status != 0)
+                return "(query failed)";
+
+            status = MsiViewFetch(view, out IntPtr record);
+
+            if (status == 259)
+                return "(not found)";
+
+            if (status != 0)
+                return "(fetch failed)";
+
+            try
+            {
+                return ReadString(record, 1);
+            }
+            finally
+            {
+                MsiCloseHandle(record);
+            }
+        }
+        finally
+        {
+            MsiCloseHandle(view);
+        }
+    }
+
+    private static string GetProperty(IntPtr database, string property)
+    {
+        string query =
+            $"SELECT `Value` FROM `Property` WHERE `Property`='{property.Replace("'", "''")}'";
+
+        uint status = MsiDatabaseOpenView(database, query, out IntPtr view);
+
+        if (status != 0)
+            throw new Exception($"Property 조회 실패: {status}");
+
+        try
+        {
+            status = MsiViewExecute(view, IntPtr.Zero);
+
+            if (status != 0)
+                throw new Exception($"Property 실행 실패: {status}");
+
+            status = MsiViewFetch(view, out IntPtr record);
+
+            if (status == 259)
+                return "(not found)";
+
+            if (status != 0)
+                throw new Exception($"Property 결과 오류: {status}");
+
+            try
+            {
+                return ReadString(record, 1);
+            }
+            finally
+            {
+                MsiCloseHandle(record);
+            }
+        }
+        finally
+        {
+            MsiCloseHandle(view);
+        }
+    }
+
+    private static string ReadString(IntPtr record, uint field)
+    {
+        uint size = 0;
+        uint status = MsiRecordGetString(
+            record, field, new StringBuilder(1), ref size);
+
+        if (status != 0 && status != 234)
+            throw new Exception($"문자열 크기 조회 실패: {status}");
+
+        var buffer = new StringBuilder(checked((int)size + 1));
+        uint capacity = (uint)buffer.Capacity;
+
+        status = MsiRecordGetString(record, field, buffer, ref capacity);
+
+        if (status != 0)
+            throw new Exception($"문자열 읽기 실패: {status}");
+
+        return buffer.ToString();
+    }
+}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
