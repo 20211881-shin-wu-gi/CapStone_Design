@@ -210,7 +210,9 @@ public static class RiskAnalyzer
 
     
     
-    // 파일 및 디렉터리의 실제 변경 관련 권한 검사
+    
+    
+    // 파일 및 디렉터리의 세부 ACL 권한과 Generic 권한 검사
     private static AclCheck CheckAcl(
         string path, bool directory, StringBuilder output)
     {
@@ -228,24 +230,25 @@ public static class RiskAnalyzer
             var rules = security.GetAccessRules(
                 true, true, typeof(SecurityIdentifier));
 
-            bool allowWrite = false;
-            bool denyWrite = false;
+            bool allowCreateFile = false;
+            bool allowModify = false;
+            bool allowDelete = false;
+            bool allowCreateDirectory = false;
+            bool allowDeleteChildren = false;
+            bool allowChangePermission = false;
 
-            // 실제 변경 작업과 관련된 개별 권한만 사용
-            FileSystemRights writeMask = directory
-                ? FileSystemRights.CreateFiles |
-                  FileSystemRights.DeleteSubdirectoriesAndFiles |
-                  FileSystemRights.WriteAttributes |
-                  FileSystemRights.WriteExtendedAttributes |
-                  FileSystemRights.ChangePermissions |
-                  FileSystemRights.TakeOwnership
-                : FileSystemRights.WriteData |
-                  FileSystemRights.AppendData |
-                  FileSystemRights.WriteAttributes |
-                  FileSystemRights.WriteExtendedAttributes |
-                  FileSystemRights.Delete |
-                  FileSystemRights.ChangePermissions |
-                  FileSystemRights.TakeOwnership;
+            bool denyFound = false;
+            bool genericFound = false;
+
+            // Windows Generic 권한 비트 정의
+            const uint GenericAll = 0x10000000;
+            const uint GenericExecute = 0x20000000;
+            const uint GenericWrite = 0x40000000;
+            const uint GenericRead = 0x80000000;
+
+            const uint GenericMask =
+                GenericAll | GenericExecute |
+                GenericWrite | GenericRead;
 
             foreach (FileSystemAccessRule rule in rules)
             {
@@ -254,23 +257,95 @@ public static class RiskAnalyzer
                 if (Array.IndexOf(BroadGroupSids, sid) < 0)
                     continue;
 
-                // 읽기 권한과 구분하여 변경 권한 비트만 검사
-                FileSystemRights matchedRights =
-                    rule.FileSystemRights & writeMask;
+                uint rawRights =
+                    unchecked((uint)(int)rule.FileSystemRights);
 
-                if (matchedRights == 0)
+                // Generic 권한과 일반 권한을 분리
+                uint genericRights = rawRights & GenericMask;
+                uint explicitRights = rawRights & ~GenericMask;
+
+                if (genericRights != 0)
+                {
+                    genericFound = true;
+
+                    if (rule.AccessControlType == AccessControlType.Deny)
+                        denyFound = true;
+
+                    output.AppendLine(
+                        $"SID: {sid} | {rule.AccessControlType}");
+
+                    output.AppendLine(
+                        $"Generic Rights: 0x{genericRights:X8}");
+
+                    output.AppendLine(
+                        $"Original Rights: {rule.FileSystemRights}");
+
+                    output.AppendLine(
+                        $"Inherited: {rule.IsInherited}");
+
+                    // Generic 권한은 단순 비트 분해로 확정하지 않음
+                    continue;
+                }
+
+                // Generic 비트가 제거된 명시적 권한만 검사
+                FileSystemRights rights =
+                    (FileSystemRights)unchecked((int)explicitRights);
+
+                FileSystemRights createFileMask =
+                    FileSystemRights.CreateFiles;
+
+                FileSystemRights modifyMask = directory
+                    ? FileSystemRights.WriteAttributes |
+                      FileSystemRights.WriteExtendedAttributes
+                    : FileSystemRights.WriteData |
+                      FileSystemRights.AppendData |
+                      FileSystemRights.WriteAttributes |
+                      FileSystemRights.WriteExtendedAttributes;
+
+                FileSystemRights deleteMask =
+                    FileSystemRights.Delete;
+
+                FileSystemRights createDirectoryMask =
+                    FileSystemRights.CreateDirectories;
+
+                FileSystemRights deleteChildrenMask =
+                    FileSystemRights.DeleteSubdirectoriesAndFiles;
+
+                FileSystemRights permissionMask =
+                    FileSystemRights.ChangePermissions |
+                    FileSystemRights.TakeOwnership;
+
+                bool createFile =
+                    directory &&
+                    (rights & createFileMask) != 0;
+
+                bool modify =
+                    (rights & modifyMask) != 0;
+
+                bool delete =
+                    (rights & deleteMask) != 0;
+
+                bool createDirectory =
+                    directory &&
+                    (rights & createDirectoryMask) != 0;
+
+                bool deleteChildren =
+                    directory &&
+                    (rights & deleteChildrenMask) != 0;
+
+                bool changePermission =
+                    (rights & permissionMask) != 0;
+
+                bool hasRelevantPermission =
+                    createFile || modify || delete ||
+                    createDirectory || deleteChildren ||
+                    changePermission;
+
+                if (!hasRelevantPermission)
                     continue;
 
-                string permissionType =
-                    rule.AccessControlType == AccessControlType.Allow
-                        ? "ALLOW"
-                        : "DENY";
-
                 output.AppendLine(
-                    $"SID: {sid} | {permissionType}");
-
-                output.AppendLine(
-                    $"Rights: {matchedRights}");
+                    $"SID: {sid} | {rule.AccessControlType}");
 
                 output.AppendLine(
                     $"Original Rights: {rule.FileSystemRights}");
@@ -278,17 +353,60 @@ public static class RiskAnalyzer
                 output.AppendLine(
                     $"Inherited: {rule.IsInherited}");
 
-                if (rule.AccessControlType == AccessControlType.Allow)
-                    allowWrite = true;
-
                 if (rule.AccessControlType == AccessControlType.Deny)
-                    denyWrite = true;
+                {
+                    denyFound = true;
+                    continue;
+                }
+
+                allowCreateFile |= createFile;
+                allowModify |= modify;
+                allowDelete |= delete;
+                allowCreateDirectory |= createDirectory;
+                allowDeleteChildren |= deleteChildren;
+                allowChangePermission |= changePermission;
             }
 
-            output.AppendLine($"Allow Write : {allowWrite}");
-            output.AppendLine($"Deny Write  : {denyWrite}");
+            output.AppendLine();
+            output.AppendLine("[PERMISSION BREAKDOWN]");
 
-            if (denyWrite)
+            if (directory)
+            {
+                output.AppendLine(
+                    $"Create File       : {allowCreateFile}");
+
+                output.AppendLine(
+                    $"Modify Metadata   : {allowModify}");
+
+                output.AppendLine(
+                    $"Delete Directory  : {allowDelete}");
+
+                output.AppendLine(
+                    $"Create Directory  : {allowCreateDirectory}");
+
+                output.AppendLine(
+                    $"Delete Children   : {allowDeleteChildren}");
+            }
+            else
+            {
+                output.AppendLine(
+                    $"Modify File       : {allowModify}");
+
+                output.AppendLine(
+                    $"Delete File       : {allowDelete}");
+            }
+
+            output.AppendLine(
+                $"Change Permission : {allowChangePermission}");
+
+            output.AppendLine(
+                $"Deny Rule Found   : {denyFound}");
+
+            output.AppendLine(
+                $"Generic Rights Found : {genericFound}");
+
+            // 명시적인 Deny 규칙은 별도 검토
+            if (denyFound)
             {
                 output.AppendLine(
                     "ACL Assessment : DENY CONFLICT / REVIEW REQUIRED");
@@ -296,14 +414,29 @@ public static class RiskAnalyzer
                 return AclCheck.Unknown;
             }
 
-            if (allowWrite)
+            // 명시적으로 확인된 변경 권한은 유지
+            bool writable =
+                allowCreateFile ||
+                allowModify ||
+                allowDelete ||
+                allowDeleteChildren ||
+                allowChangePermission;
+
+            if (writable)
             {
                 output.AppendLine(
-                    directory
-                        ? "ACL Assessment : DIRECTORY MODIFICATION PERMISSION DETECTED"
-                        : "ACL Assessment : FILE MODIFICATION PERMISSION DETECTED");
+                    "ACL Assessment : MODIFICATION PERMISSION DETECTED");
 
                 return AclCheck.Writable;
+            }
+
+            // Generic 권한은 실제 유효 권한을 확인할 때까지 보류
+            if (genericFound)
+            {
+                output.AppendLine(
+                    "ACL Assessment : GENERIC RIGHTS / REVIEW REQUIRED");
+
+                return AclCheck.Unknown;
             }
 
             output.AppendLine(
@@ -318,8 +451,4 @@ public static class RiskAnalyzer
         }
     }
 
-
 }
-
-
-
