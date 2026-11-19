@@ -81,13 +81,13 @@ public static class RiskAnalyzer
             (actionType & 1024) != 0 &&
             (actionType & 2048) != 0;
 
+        // 스크립트 파일 자체의 ACL 검사
         AclCheck fileAcl = CheckAcl(scriptPath, false, output);
 
-        string? folder = Path.GetDirectoryName(scriptPath);
-
-        AclCheck folderAcl = folder == null
-            ? AclCheck.Unknown
-            : CheckAcl(folder, true, output);
+        // 스크립트가 위치한 모든 상위 디렉터리의 ACL 검사
+        AclCheck folderAcl = CheckDirectoryChain(
+            Path.GetDirectoryName(scriptPath),
+            output);
 
         bool writable =
             fileAcl == AclCheck.Writable ||
@@ -161,6 +161,56 @@ public static class RiskAnalyzer
         return result;
     }
 
+    // 대상 폴더부터 최상위 디렉터리까지 ACL을 순차적으로 검사
+    private static AclCheck CheckDirectoryChain(
+        string? folder,
+        StringBuilder output)
+    {
+        if (string.IsNullOrWhiteSpace(folder))
+            return AclCheck.Unknown;
+
+        bool writableFound = false;
+        bool unknownFound = false;
+
+        string? current = Path.GetFullPath(folder);
+
+        while (!string.IsNullOrEmpty(current))
+        {
+            AclCheck check = CheckAcl(
+                current,
+                true,
+                output);
+
+            if (check == AclCheck.Writable)
+                writableFound = true;
+
+            if (check == AclCheck.Unknown)
+                unknownFound = true;
+
+            string? parent = Directory.GetParent(current)?.FullName;
+
+            if (string.Equals(
+                current,
+                parent,
+                StringComparison.OrdinalIgnoreCase))
+                break;
+
+            current = parent;
+        }
+
+        // 하나라도 쓰기 권한이 확인되면 잠재적 쓰기 경로로 분류
+        if (writableFound)
+            return AclCheck.Writable;
+
+        if (unknownFound)
+            return AclCheck.Unknown;
+
+        return AclCheck.NotWritable;
+    }
+
+    
+    
+    // 파일 및 디렉터리의 실제 변경 관련 권한 검사
     private static AclCheck CheckAcl(
         string path, bool directory, StringBuilder output)
     {
@@ -181,6 +231,22 @@ public static class RiskAnalyzer
             bool allowWrite = false;
             bool denyWrite = false;
 
+            // 실제 변경 작업과 관련된 개별 권한만 사용
+            FileSystemRights writeMask = directory
+                ? FileSystemRights.CreateFiles |
+                  FileSystemRights.DeleteSubdirectoriesAndFiles |
+                  FileSystemRights.WriteAttributes |
+                  FileSystemRights.WriteExtendedAttributes |
+                  FileSystemRights.ChangePermissions |
+                  FileSystemRights.TakeOwnership
+                : FileSystemRights.WriteData |
+                  FileSystemRights.AppendData |
+                  FileSystemRights.WriteAttributes |
+                  FileSystemRights.WriteExtendedAttributes |
+                  FileSystemRights.Delete |
+                  FileSystemRights.ChangePermissions |
+                  FileSystemRights.TakeOwnership;
+
             foreach (FileSystemAccessRule rule in rules)
             {
                 string sid = rule.IdentityReference.Value;
@@ -188,26 +254,29 @@ public static class RiskAnalyzer
                 if (Array.IndexOf(BroadGroupSids, sid) < 0)
                     continue;
 
-                // 읽기/실행 권한과 겹치는 복합 권한 비트를 제외하고
-                // 실제 파일 변경에 관련된 권한만 검사
-                const FileSystemRights writeMask =
-                    FileSystemRights.WriteData |
-                    FileSystemRights.AppendData |
-                    FileSystemRights.WriteExtendedAttributes |
-                    FileSystemRights.WriteAttributes |
-                    FileSystemRights.Delete |
-                    FileSystemRights.DeleteSubdirectoriesAndFiles |
-                    FileSystemRights.ChangePermissions |
-                    FileSystemRights.TakeOwnership;
+                // 읽기 권한과 구분하여 변경 권한 비트만 검사
+                FileSystemRights matchedRights =
+                    rule.FileSystemRights & writeMask;
 
-                bool writeRight =
-                    (rule.FileSystemRights & writeMask) != 0;
-
-                if (!writeRight)
+                if (matchedRights == 0)
                     continue;
 
+                string permissionType =
+                    rule.AccessControlType == AccessControlType.Allow
+                        ? "ALLOW"
+                        : "DENY";
+
                 output.AppendLine(
-                    $"SID: {sid} | {rule.AccessControlType} | {rule.FileSystemRights}");
+                    $"SID: {sid} | {permissionType}");
+
+                output.AppendLine(
+                    $"Rights: {matchedRights}");
+
+                output.AppendLine(
+                    $"Original Rights: {rule.FileSystemRights}");
+
+                output.AppendLine(
+                    $"Inherited: {rule.IsInherited}");
 
                 if (rule.AccessControlType == AccessControlType.Allow)
                     allowWrite = true;
@@ -220,11 +289,27 @@ public static class RiskAnalyzer
             output.AppendLine($"Deny Write  : {denyWrite}");
 
             if (denyWrite)
-                return AclCheck.Unknown;
+            {
+                output.AppendLine(
+                    "ACL Assessment : DENY CONFLICT / REVIEW REQUIRED");
 
-            return allowWrite
-                ? AclCheck.Writable
-                : AclCheck.NotWritable;
+                return AclCheck.Unknown;
+            }
+
+            if (allowWrite)
+            {
+                output.AppendLine(
+                    directory
+                        ? "ACL Assessment : DIRECTORY MODIFICATION PERMISSION DETECTED"
+                        : "ACL Assessment : FILE MODIFICATION PERMISSION DETECTED");
+
+                return AclCheck.Writable;
+            }
+
+            output.AppendLine(
+                "ACL Assessment : NO MATCHING MODIFICATION PERMISSION");
+
+            return AclCheck.NotWritable;
         }
         catch (Exception ex)
         {
@@ -232,6 +317,8 @@ public static class RiskAnalyzer
             return AclCheck.Unknown;
         }
     }
+
+
 }
 
 

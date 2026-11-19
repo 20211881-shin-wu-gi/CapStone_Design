@@ -509,6 +509,60 @@ public class AnalyzerForm : Form
                         ? "분석 대상 MSI에서 CustomAction이 발견되지 않았습니다. 현재 검사 범위에서 해당 위험 조건이 탐지되지 않았습니다."
                         : "현재 분석 규칙으로 잠재 위험을 확정하지 못했습니다. 추가 검토가 필요합니다.";
 
+
+                // 기존 Canary 검증이 성공한 경우에만 추가 증거 연계를 수행
+                if (canaryEvidence != null && canaryEvidence.Verified)
+                {
+                    output.AppendLine();
+                    output.AppendLine("========== EVIDENCE CORRELATION ==========");
+
+                    try
+                    {
+                        // 현재 MSI와 동일한 폴더에 있는 검증 로그 사용
+                        string installLogPath = Path.Combine(
+                            Path.GetDirectoryName(dialog.FileName) ?? "",
+                            "canary-install-verification.log");
+
+                        // MSI 로그와 Sysmon 실행 이벤트 분석
+                        MsiLogResult msiLog =
+                            MsiLogAnalyzer.Analyze(installLogPath);
+
+                        // Canary 실행 시각을 기준으로 과거 Sysmon 이벤트 검색
+                        DateTime canaryTime = DateTime.Parse(
+                            canaryEvidence.ExecutionTime,
+                            System.Globalization.CultureInfo.InvariantCulture);
+
+                        var sysmonEvents =
+                            SysmonAnalyzer.GetEventsAround(canaryTime, 5);
+
+                        // 세 가지 증거의 연관성 분석
+                        EvidenceCorrelationResult correlation =
+                            EvidenceCorrelationAnalyzer.Analyze(
+                                canaryEvidence,
+                                msiLog,
+                                sysmonEvents);
+
+                        output.AppendLine($"Status: {correlation.Status}");
+                        output.AppendLine($"Reason: {correlation.Reason}");
+
+                        foreach (string evidence in correlation.Evidence)
+                        {
+                            output.AppendLine($"- {evidence}");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        // Sysmon 접근 실패 등이 기존 MSI 분석에 영향을 주지 않도록 처리
+                        output.AppendLine("Status: NOT CORRELATED");
+                        output.AppendLine(
+                            "추가 증거 분석을 완료하지 못했습니다: " + ex.Message);
+                    }
+
+                    output.AppendLine(
+                        "※ 시간상 일치는 권한상승 악용 성공의 증거가 아닙니다.");
+                    output.AppendLine();
+                }
+
                 output.AppendLine($"Total CustomActions: {count}");
                 output.AppendLine(
                     canaryVerified
