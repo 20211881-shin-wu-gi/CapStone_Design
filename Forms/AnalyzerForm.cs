@@ -93,6 +93,28 @@ public class AnalyzerForm : Form
         header.Controls.Add(subTitle);
         Controls.Add(header);
 
+
+        // 독립적인 파일 접근 권한 검사 버튼
+        var effectiveAccessButton = new Button
+        {
+            Text = "파일 접근 권한 검사",
+            Location = new Point(930, 15),
+            Size = new Size(185, 43),
+            BackColor = Color.FromArgb(51, 65, 85),
+            ForeColor = Color.White,
+            Font = new Font("Malgun Gothic", 9, FontStyle.Bold),
+            FlatStyle = FlatStyle.Flat,
+            Cursor = Cursors.Hand
+        };
+
+        effectiveAccessButton.FlatAppearance.BorderSize = 0;
+
+        effectiveAccessButton.Click += (_, _) =>
+            SelectEffectiveAccessFile();
+
+        header.Controls.Add(effectiveAccessButton);
+
+
         var filePanel = MakePanel(30, 105, 1140, 115);
         AddLabel(filePanel, "분석 대상 파일", 20, 12, 10, TextMuted);
 
@@ -214,6 +236,67 @@ public class AnalyzerForm : Form
         };
 
         logPanel.Controls.Add(resultBox);
+    }
+
+
+    // MSI 분석과 별도로 일반 파일의 접근 권한 검사
+    private void SelectEffectiveAccessFile()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Filter = "모든 파일 (*.*)|*.*",
+            Title = "접근 권한을 검사할 파일 선택",
+            CheckFileExists = true,
+            Multiselect = false
+        };
+
+        // 파일 선택을 취소하면 기존 화면 유지
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        try
+        {
+            // 기존 유효 권한 분석 모듈 재사용
+            string result =
+                EffectiveAccessAnalyzer.Analyze(dialog.FileName);
+
+            // 기존 MSI 분석 결과와 혼동하지 않도록
+            // 독립적인 결과 창에 접근 검사 결과 표시
+            using var window = new Form
+            {
+                Text = "Effective Access Analysis",
+                Size = new Size(850, 420),
+                MinimumSize = new Size(600, 300),
+                StartPosition = FormStartPosition.CenterParent,
+                BackColor = Background,
+                ForeColor = TextPrimary
+            };
+
+            var accessResultBox = new TextBox
+            {
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Both,
+                WordWrap = false,
+                Dock = DockStyle.Fill,
+                Font = new Font("Consolas", 10),
+                BackColor = Color.FromArgb(15, 23, 42),
+                ForeColor = TextPrimary,
+                Text = result
+            };
+
+            window.Controls.Add(accessResultBox);
+            window.ShowDialog(this);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                this,
+                "파일 접근 권한 검사 실패:\r\n" + ex.Message,
+                "분석 오류",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
     }
 
     private void ShowSysmonEvents()
