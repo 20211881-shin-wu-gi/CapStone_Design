@@ -81,35 +81,97 @@ public static class RiskAnalyzer
             (actionType & 1024) != 0 &&
             (actionType & 2048) != 0;
 
-        // 스크립트 파일 자체의 ACL 검사
-        AclCheck fileAcl = CheckAcl(scriptPath, false, output);
+        
+        // 대상 스크립트 파일의 ACL 검사
+        AclCheck fileAcl = CheckAcl(
+            scriptPath, false, output);
 
-        // 스크립트가 위치한 모든 상위 디렉터리의 ACL 검사
-        AclCheck folderAcl = CheckDirectoryChain(
-            Path.GetDirectoryName(scriptPath),
-            output);
+        // 대상 파일의 직접 부모 디렉터리 검사
+        string? directParent =
+            Path.GetDirectoryName(scriptPath);
 
-        bool writable =
-            fileAcl == AclCheck.Writable ||
-            folderAcl == AclCheck.Writable;
+        AclCheck directParentAcl =
+            string.IsNullOrWhiteSpace(directParent)
+                ? AclCheck.Unknown
+                : CheckAcl(directParent, true, output);
+
+        // 직접 부모를 제외한 상위 디렉터리 검사
+        string? ancestor = directParent == null
+            ? null
+            : Directory.GetParent(directParent)?.FullName;
+
+        AclCheck ancestorAcl =
+            ancestor == null
+                ? AclCheck.NotWritable
+                : CheckDirectoryChain(ancestor, output);
+
+        // 대상 파일과 디렉터리의 위험 근거를 분리
+        bool fileWritable =
+            fileAcl == AclCheck.Writable;
+
+        bool directoryReview =
+            directParentAcl == AclCheck.Writable ||
+            ancestorAcl == AclCheck.Writable;
 
         bool unknown =
             fileAcl == AclCheck.Unknown ||
-            folderAcl == AclCheck.Unknown;
+            directParentAcl == AclCheck.Unknown ||
+            ancestorAcl == AclCheck.Unknown;
 
-        // 확인된 쓰기 권한은 다른 ACL 검사 결과가 불확실해도 유지
-        result.Acl = writable
+        // 대상 파일의 변경 관련 ACL 검출 여부
+        result.Acl = fileWritable
             ? AclStatus.Detected
-            : unknown
+            : unknown || directoryReview
                 ? AclStatus.Unknown
                 : AclStatus.NotConfirmed;
 
-        // 고권한 실행 경로와 사용자 쓰기 권한이 확인되면 POTENTIAL
-        result.Risk = elevatedCandidate && writable
-            ? RiskStatus.Potential
-            : unknown
-                ? RiskStatus.Unknown
-                : RiskStatus.ReviewRequired;
+        // 상위 디렉터리 권한만으로 POTENTIAL을 확정하지 않음
+        if (elevatedCandidate && fileWritable)
+        {
+            result.Risk = RiskStatus.Potential;
+        }
+        else if (directoryReview)
+        {
+            result.Risk = RiskStatus.ReviewRequired;
+        }
+        else if (unknown)
+        {
+            result.Risk = RiskStatus.Unknown;
+        }
+        else
+        {
+            result.Risk = RiskStatus.ReviewRequired;
+        }
+
+        output.AppendLine();
+        output.AppendLine(
+            "========== ACL PATH ASSESSMENT ==========");
+
+        output.AppendLine(
+            $"Target File ACL       : {fileAcl}");
+
+        output.AppendLine(
+            $"Direct Parent ACL     : {directParentAcl}");
+
+        output.AppendLine(
+            $"Ancestor Directory ACL: {ancestorAcl}");
+
+        output.AppendLine(
+            $"Target File Risk      : {fileWritable}");
+
+        output.AppendLine(
+            $"Directory Review      : {directoryReview}");
+
+        if (directoryReview)
+        {
+            output.AppendLine(
+                "Directory permissions require additional review.");
+
+            output.AppendLine(
+                "Directory permissions alone do not confirm " +
+                "target file modification.");
+        }
+
 
         output.AppendLine();
         output.AppendLine($"Elevated Candidate : {elevatedCandidate}");
@@ -143,12 +205,54 @@ public static class RiskAnalyzer
             output.AppendLine("POTENTIAL does not confirm unauthorized privilege escalation.");
             output.AppendLine("Actual execution conditions require separate verification.");
         }
+        
+        else if (directoryReview)
+        {
+            output.AppendLine(
+                "Assessment : DIRECTORY PATH REVIEW REQUIRED");
+
+            output.AppendLine();
+            output.AppendLine("[Risk Explanation]");
+
+            output.AppendLine(
+                "Modification-related permissions were detected " +
+                "in one or more directories.");
+
+            output.AppendLine(
+                "Direct modification of the target script " +
+                "has not been confirmed.");
+
+            output.AppendLine();
+            output.AppendLine("[Recommended Actions]");
+
+            output.AppendLine(
+                "1. Review permissions on the target file.");
+
+            output.AppendLine(
+                "2. Review parent and ancestor directory permissions.");
+
+            output.AppendLine(
+                "3. Verify effective permissions for standard users.");
+
+            output.AppendLine();
+            output.AppendLine("[Important Limitation]");
+
+            output.AppendLine(
+                "Directory permissions alone do not confirm " +
+                "a privilege escalation vulnerability.");
+        }
         else if (result.Acl == AclStatus.Unknown)
         {
-            output.AppendLine("Assessment : MANUAL REVIEW REQUIRED");
-            output.AppendLine("Reason : One or more ACL checks could not be completed.");
-            output.AppendLine("Action : Verify effective permissions manually.");
+            output.AppendLine(
+                "Assessment : MANUAL REVIEW REQUIRED");
+
+            output.AppendLine(
+                "Reason : One or more ACL checks could not be completed.");
+
+            output.AppendLine(
+                "Action : Verify effective permissions manually.");
         }
+
         else
         {
             output.AppendLine("Assessment : NO MATCHING POTENTIAL RISK CONFIRMED");
