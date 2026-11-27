@@ -36,5 +36,15 @@ public sealed class AnalysisResult
     public VerificationStatus Verification { get; set; }
         = VerificationStatus.NotVerified;
 
+    // ACL 기반 최초 위험 판정
+    public RiskStatus AclBasedRisk { get; set; }
+        = RiskStatus.Unknown;
+
+    // 현재 실행 사용자 기준 파일 접근 검사 결과
+    public EffectiveAccessResult? EffectiveAccess { get; set; }
+
+    // ACL과 실제 접근 검사 결과의 비교 설명
+    public string AccessAssessment { get; set; } = "";
+
     public string Evidence { get; set; } = "";
 }

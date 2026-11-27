@@ -262,9 +262,79 @@ public static class RiskAnalyzer
         }
 
         
-        // 현재 실행 사용자 기준 파일 접근 권한 분석
+        
+        // 기존 ACL 기반 위험 판정 보존
+        result.AclBasedRisk = result.Risk;
+
+        // 현재 실행 사용자 기준 구조화된 접근 검사
+        EffectiveAccessResult effectiveAccess =
+            EffectiveAccessAnalyzer.AnalyzeStructured(scriptPath);
+
+        result.EffectiveAccess = effectiveAccess;
+
+        output.AppendLine(effectiveAccess.Evidence);
+
+        // ACL 분석과 실제 파일 접근 검사 결과 비교
+        if (effectiveAccess.Status ==
+            EffectiveAccessStatus.StandardUserRequired)
+        {
+            result.AccessAssessment =
+                "STANDARD USER CONTEXT REQUIRED";
+        }
+        else if (effectiveAccess.Status !=
+                 EffectiveAccessStatus.Completed)
+        {
+            result.AccessAssessment =
+                "EFFECTIVE ACCESS INCOMPLETE";
+        }
+        else if (effectiveAccess.WriteAccess ==
+                 FileAccessStatus.Denied)
+        {
+            result.AccessAssessment = fileWritable
+                ? "ACL INDICATOR PRESENT / WRITE REQUEST DENIED"
+                : "WRITE REQUEST DENIED FOR CURRENT USER";
+        }
+        else if (effectiveAccess.WriteAccess ==
+                 FileAccessStatus.Allowed)
+        {
+            result.AccessAssessment =
+                "WRITE REQUEST ALLOWED FOR CURRENT USER";
+        }
+        else
+        {
+            result.AccessAssessment =
+                "EFFECTIVE ACCESS UNKNOWN";
+        }
+
+        // 기존 ACL 판정과 사용자별 접근 검사 결과를 함께 표시
+        output.AppendLine();
         output.AppendLine(
-            EffectiveAccessAnalyzer.Analyze(scriptPath));
+            "========== COMBINED SECURITY ASSESSMENT ==========");
+
+        output.AppendLine(
+            $"ACL Based Risk : {result.AclBasedRisk}");
+
+        output.AppendLine(
+            $"Current User   : {effectiveAccess.CurrentUser}");
+
+        output.AppendLine(
+            $"Write Access   : {effectiveAccess.WriteAccess}");
+
+        output.AppendLine(
+            $"Assessment     : {result.AccessAssessment}");
+
+        output.AppendLine(
+            $"Risk Status    : {result.Risk}");
+
+        output.AppendLine(
+            "Note : Effective access applies to the current user only.");
+
+        output.AppendLine(
+            "Note : File deletion and replacement were not tested.");
+
+        output.AppendLine(
+            "Note : Unauthorized privilege escalation is not confirmed.");
+
 
         result.Evidence = output.ToString();
         return result;
