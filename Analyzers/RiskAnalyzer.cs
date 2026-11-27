@@ -210,6 +210,39 @@ public static class RiskAnalyzer
 
     
     
+    // Generic 권한을 Windows 파일 시스템의 개별 권한으로 변환
+    private static FileSystemRights MapGenericRights(
+        FileSystemRights originalRights)
+    {
+        const uint GenericRead = 0x80000000;
+        const uint GenericWrite = 0x40000000;
+        const uint GenericExecute = 0x20000000;
+        const uint GenericAll = 0x10000000;
+
+        const uint GenericMask = 0xF0000000;
+
+        uint rawRights =
+            unchecked((uint)(int)originalRights);
+
+        // 기존 명시적 권한은 유지
+        uint mappedRights = rawRights & ~GenericMask;
+
+        // Windows 파일 시스템 표준 권한 매핑
+        if ((rawRights & GenericRead) != 0)
+            mappedRights |= 0x00120089;
+
+        if ((rawRights & GenericWrite) != 0)
+            mappedRights |= 0x00120116;
+
+        if ((rawRights & GenericExecute) != 0)
+            mappedRights |= 0x001200A0;
+
+        if ((rawRights & GenericAll) != 0)
+            mappedRights |= 0x001F01FF;
+
+        return (FileSystemRights)unchecked((int)mappedRights);
+    }
+
     
     
     // 파일 및 디렉터리의 세부 ACL 권한과 Generic 권한 검사
@@ -257,19 +290,35 @@ public static class RiskAnalyzer
                 if (Array.IndexOf(BroadGroupSids, sid) < 0)
                     continue;
 
+                
+                // 상속 전용 규칙은 현재 객체에 직접 적용되지 않음
+                if ((rule.PropagationFlags &
+                     PropagationFlags.InheritOnly) != 0)
+                {
+                    output.AppendLine(
+                        $"SID: {sid} | {rule.AccessControlType}");
+
+                    output.AppendLine(
+                        $"Original Rights: {rule.FileSystemRights}");
+
+                    output.AppendLine(
+                        "ACL Rule: INHERIT ONLY / SKIPPED");
+
+                    continue;
+                }
+
                 uint rawRights =
                     unchecked((uint)(int)rule.FileSystemRights);
 
-                // Generic 권한과 일반 권한을 분리
                 uint genericRights = rawRights & GenericMask;
-                uint explicitRights = rawRights & ~GenericMask;
+
+                // Generic 권한을 개별 파일 시스템 권한으로 변환
+                FileSystemRights rights =
+                    MapGenericRights(rule.FileSystemRights);
 
                 if (genericRights != 0)
                 {
                     genericFound = true;
-
-                    if (rule.AccessControlType == AccessControlType.Deny)
-                        denyFound = true;
 
                     output.AppendLine(
                         $"SID: {sid} | {rule.AccessControlType}");
@@ -281,15 +330,11 @@ public static class RiskAnalyzer
                         $"Original Rights: {rule.FileSystemRights}");
 
                     output.AppendLine(
+                        $"Mapped Rights: {rights}");
+
+                    output.AppendLine(
                         $"Inherited: {rule.IsInherited}");
-
-                    // Generic 권한은 단순 비트 분해로 확정하지 않음
-                    continue;
                 }
-
-                // Generic 비트가 제거된 명시적 권한만 검사
-                FileSystemRights rights =
-                    (FileSystemRights)unchecked((int)explicitRights);
 
                 FileSystemRights createFileMask =
                     FileSystemRights.CreateFiles;
@@ -430,14 +475,6 @@ public static class RiskAnalyzer
                 return AclCheck.Writable;
             }
 
-            // Generic 권한은 실제 유효 권한을 확인할 때까지 보류
-            if (genericFound)
-            {
-                output.AppendLine(
-                    "ACL Assessment : GENERIC RIGHTS / REVIEW REQUIRED");
-
-                return AclCheck.Unknown;
-            }
 
             output.AppendLine(
                 "ACL Assessment : NO MATCHING MODIFICATION PERMISSION");
