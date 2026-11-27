@@ -261,6 +261,11 @@ public static class RiskAnalyzer
             output.AppendLine("This does not guarantee that the MSI is secure.");
         }
 
+        
+        // 현재 실행 사용자 기준 파일 접근 권한 분석
+        output.AppendLine(
+            EffectiveAccessAnalyzer.Analyze(scriptPath));
+
         result.Evidence = output.ToString();
         return result;
     }
