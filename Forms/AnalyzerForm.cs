@@ -29,6 +29,16 @@ public class AnalyzerForm : Form
     private readonly TextBox resultBox;
     private string selectedMsiPath = "";
 
+    // 마지막으로 완료된 MSI 분석 보고서 데이터
+    private string reportSummary = "";
+    private string reportEvidence = "";
+
+    // 분석 완료 여부
+    private bool reportReady = false;
+
+    // 보고서 저장 버튼
+    private readonly Button reportButton;
+
     [DllImport("msi.dll", CharSet = CharSet.Unicode)]
     private static extern uint MsiOpenDatabase(
         string databasePath, IntPtr persist, out IntPtr database);
@@ -113,6 +123,28 @@ public class AnalyzerForm : Form
             SelectEffectiveAccessFile();
 
         header.Controls.Add(effectiveAccessButton);
+
+
+        // 분석 보고서 저장 버튼
+        reportButton = new Button
+        {
+            Text = "보고서 저장",
+            Location = new Point(730, 15),
+            Size = new Size(185, 43),
+            BackColor = Color.FromArgb(37, 99, 235),
+            ForeColor = Color.White,
+            Font = new Font("Malgun Gothic", 9, FontStyle.Bold),
+            FlatStyle = FlatStyle.Flat,
+            Cursor = Cursors.Hand,
+            Enabled = false
+        };
+
+        reportButton.FlatAppearance.BorderSize = 0;
+
+        reportButton.Click += (_, _) =>
+            SaveAnalysisReport();
+
+        header.Controls.Add(reportButton);
 
 
         var filePanel = MakePanel(30, 105, 1140, 115);
@@ -238,6 +270,86 @@ public class AnalyzerForm : Form
         logPanel.Controls.Add(resultBox);
     }
 
+
+    // 완료된 MSI 분석 결과를 외부 보고서로 저장
+    private void SaveAnalysisReport()
+    {
+        if (!reportReady)
+        {
+            MessageBox.Show(
+                this,
+                "MSI 분석을 먼저 완료해 주세요.",
+                "보고서 저장",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+
+            return;
+        }
+
+        string baseName =
+            Path.GetFileNameWithoutExtension(selectedMsiPath);
+
+        using var dialog = new SaveFileDialog
+        {
+            Title = "MSI 보안 분석 보고서 저장",
+            Filter =
+                "HTML 보고서 (*.html)|*.html|" +
+                "텍스트 보고서 (*.txt)|*.txt",
+
+            FileName =
+                $"{baseName}_SecurityReport_{DateTime.Now:yyyyMMdd_HHmmss}",
+
+            FilterIndex = 1,
+            AddExtension = true,
+            OverwritePrompt = true
+        };
+
+        if (dialog.ShowDialog(this) != DialogResult.OK)
+            return;
+
+        try
+        {
+            string extension =
+                Path.GetExtension(dialog.FileName)
+                    .ToLowerInvariant();
+
+            // 선택한 파일 형식에 따라 보고서 생성
+            if (extension == ".html")
+            {
+                ReportExporter.ExportHtml(
+                    dialog.FileName,
+                    reportSummary,
+                    reportEvidence);
+            }
+            else if (extension == ".txt")
+            {
+                ReportExporter.ExportText(
+                    dialog.FileName,
+                    reportSummary,
+                    reportEvidence);
+            }
+            else
+            {
+                MessageBox.Show(
+                    this,
+                    "HTML 또는 TXT 형식으로 저장해 주세요.",
+                    "지원하지 않는 형식",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                this,
+                "보고서 저장 실패:\r\n" + ex.Message,
+                "저장 오류",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error);
+        }
+    }
 
     // MSI 분석과 별도로 일반 파일의 접근 권한 검사
     private void SelectEffectiveAccessFile()
@@ -385,6 +497,11 @@ public class AnalyzerForm : Form
             return;
 
         selectedMsiPath = dialog.FileName;
+        // 이전 MSI 분석 보고서 초기화
+        reportReady = false;
+        reportSummary = "";
+        reportEvidence = "";
+        reportButton.Enabled = false;
         fileNameValue.Text = Path.GetFileName(dialog.FileName);
         productValue.Text = "분석 중...";
         riskValue.Text = "분석 중";
@@ -447,113 +564,113 @@ public class AnalyzerForm : Form
                 }
 
                 bool potentialFound = false;
-            bool canaryVerified = false;
-            CanaryVerificationResult? canaryEvidence = null;
+                bool canaryVerified = false;
+                CanaryVerificationResult? canaryEvidence = null;
                 bool writableFound = false;
                 int count = 0;
 
                 if (hasCustomActionTable)
-                try
-                {
-                    status = MsiViewExecute(view, IntPtr.Zero);
-
-                    if (status != 0)
-                        throw new Exception($"CustomAction 실행 실패: {status}");
-
-                    while ((status = MsiViewFetch(view, out IntPtr record)) == 0)
+                    try
                     {
-                        try
+                        status = MsiViewExecute(view, IntPtr.Zero);
+
+                        if (status != 0)
+                            throw new Exception($"CustomAction 실행 실패: {status}");
+
+                        while ((status = MsiViewFetch(view, out IntPtr record)) == 0)
                         {
-                            string action = ReadString(record, 1);
-                            int type = MsiRecordGetInteger(record, 2);
-                            string source = ReadString(record, 3);
-                            string target = ReadString(record, 4);
-
-                            bool deferred = (type & 1024) != 0;
-                            bool noImpersonate = (type & 2048) != 0;
-
-                            if (count == 0)
+                            try
                             {
-                                actionNameValue.Text = action;
-                                actionTypeValue.Text = type.ToString();
-                                executionValue.Text =
-                                    deferred ? "Deferred" : "Immediate";
-                                impersonationValue.Text =
-                                    noImpersonate ? "NoImpersonate" : "Default";
-                            }
+                                string action = ReadString(record, 1);
+                                int type = MsiRecordGetInteger(record, 2);
+                                string source = ReadString(record, 3);
+                                string target = ReadString(record, 4);
 
-                            output.AppendLine($"Action: {action}");
-                            output.AppendLine($"Type: {type}");
-                            output.AppendLine($"Source: {source}");
-                            output.AppendLine($"Target: {target}");
-                            output.AppendLine(
-                                $"Condition: {GetActionCondition(database, action)}");
+                                bool deferred = (type & 1024) != 0;
+                                bool noImpersonate = (type & 2048) != 0;
 
-                            if (deferred && noImpersonate)
-                            {
-                                AnalysisResult analysis =
-                                    StructuredRiskAnalyzer.Analyze(
-                                        dialog.FileName,
-                                        product,
-                                        version,
-                                        action,
-                                        type,
-                                        target);
-
-                                output.AppendLine(analysis.Evidence);
-
-                                if (analysis.Risk == RiskStatus.Potential)
-                                    potentialFound = true;
-
-                                if (analysis.Acl == AclStatus.Detected)
-                                    writableFound = true;
-
-                                if (analysis.Risk == RiskStatus.Potential ||
-                                    analysis.Risk == RiskStatus.ReviewRequired)
+                                if (count == 0)
                                 {
-                                    string evidencePath =
-                                        @"C:\ProgramData\MSI-Security-Lab\CanaryEvidence\execution.json";
+                                    actionNameValue.Text = action;
+                                    actionTypeValue.Text = type.ToString();
+                                    executionValue.Text =
+                                        deferred ? "Deferred" : "Immediate";
+                                    impersonationValue.Text =
+                                        noImpersonate ? "NoImpersonate" : "Default";
+                                }
 
-                                    string installLogPath = Path.Combine(
-                                        Path.GetDirectoryName(dialog.FileName) ?? "",
-                                        "canary-install-verification.log");
+                                output.AppendLine($"Action: {action}");
+                                output.AppendLine($"Type: {type}");
+                                output.AppendLine($"Source: {source}");
+                                output.AppendLine($"Target: {target}");
+                                output.AppendLine(
+                                    $"Condition: {GetActionCondition(database, action)}");
 
-                                    CanaryVerificationResult verification =
-                                        CanaryVerifier.Verify(dialog.FileName, target, evidencePath, installLogPath);
+                                if (deferred && noImpersonate)
+                                {
+                                    AnalysisResult analysis =
+                                        StructuredRiskAnalyzer.Analyze(
+                                            dialog.FileName,
+                                            product,
+                                            version,
+                                            action,
+                                            type,
+                                            target);
 
-                                    if (verification.Verified)
+                                    output.AppendLine(analysis.Evidence);
+
+                                    if (analysis.Risk == RiskStatus.Potential)
+                                        potentialFound = true;
+
+                                    if (analysis.Acl == AclStatus.Detected)
+                                        writableFound = true;
+
+                                    if (analysis.Risk == RiskStatus.Potential ||
+                                        analysis.Risk == RiskStatus.ReviewRequired)
                                     {
-                                        canaryVerified = true;
-                                        canaryEvidence = verification;
+                                        string evidencePath =
+                                            @"C:\ProgramData\MSI-Security-Lab\CanaryEvidence\execution.json";
 
-                                        output.AppendLine("[CANARY LAB VERIFICATION]");
-                                        output.AppendLine("Status: HISTORICAL EXECUTION VERIFIED");
-                                        output.AppendLine(
-                                            $"Execution User: {verification.ExecutionUser}");
-                                        output.AppendLine(
-                                            $"Execution Time: {verification.ExecutionTime}");
-                                        output.AppendLine(
-                                            $"Script Path: {verification.ScriptPath}");
+                                        string installLogPath = Path.Combine(
+                                            Path.GetDirectoryName(dialog.FileName) ?? "",
+                                            "canary-install-verification.log");
+
+                                        CanaryVerificationResult verification =
+                                            CanaryVerifier.Verify(dialog.FileName, target, evidencePath, installLogPath);
+
+                                        if (verification.Verified)
+                                        {
+                                            canaryVerified = true;
+                                            canaryEvidence = verification;
+
+                                            output.AppendLine("[CANARY LAB VERIFICATION]");
+                                            output.AppendLine("Status: HISTORICAL EXECUTION VERIFIED");
+                                            output.AppendLine(
+                                                $"Execution User: {verification.ExecutionUser}");
+                                            output.AppendLine(
+                                                $"Execution Time: {verification.ExecutionTime}");
+                                            output.AppendLine(
+                                                $"Script Path: {verification.ScriptPath}");
+                                        }
                                     }
                                 }
+
+                                output.AppendLine(new string('-', 65));
+                                count++;
                             }
+                            finally
+                            {
+                                MsiCloseHandle(record);
+                            }
+                        }
 
-                            output.AppendLine(new string('-', 65));
-                            count++;
-                        }
-                        finally
-                        {
-                            MsiCloseHandle(record);
-                        }
+                        if (status != 259)
+                            throw new Exception($"CustomAction 조회 오류: {status}");
                     }
-
-                    if (status != 259)
-                        throw new Exception($"CustomAction 조회 오류: {status}");
-                }
-                finally
-                {
-                    MsiCloseHandle(view);
-                }
+                    finally
+                    {
+                        MsiCloseHandle(view);
+                    }
 
                 riskValue.Text = potentialFound
                     ? "POTENTIAL"
@@ -652,6 +769,50 @@ public class AnalyzerForm : Form
                         ? "Verification: HISTORICAL EXECUTION VERIFIED"
                         : "Verification: NOT VERIFIED");
                 resultBox.Text = output.ToString();
+                
+
+                // 분석 완료 시점의 종합 결과 저장
+                var summary = new StringBuilder();
+
+                summary.AppendLine(
+                    $"Analysis Time : {DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}");
+
+                summary.AppendLine(
+                    $"MSI File      : {dialog.FileName}");
+
+                summary.AppendLine(
+                    $"Product Name  : {product}");
+
+                summary.AppendLine(
+                    $"Version       : {version}");
+
+                summary.AppendLine(
+                    $"Manufacturer  : {manufacturer}");
+
+                summary.AppendLine(
+                    $"CustomActions : {count}");
+
+                summary.AppendLine();
+                summary.AppendLine(
+                    $"Risk Status   : {riskValue.Text}");
+
+                summary.AppendLine(
+                    $"Writable      : {writableValue.Text}");
+
+                summary.AppendLine(
+                    $"Verification  : {verificationValue.Text}");
+
+                summary.AppendLine();
+                summary.AppendLine("[Risk Explanation]");
+                summary.AppendLine(reasonValue.Text);
+
+                // 분석 결과를 별도로 보관
+                reportSummary = summary.ToString();
+                reportEvidence = output.ToString();
+
+                // 분석이 완료된 경우에만 보고서 저장 허용
+                reportReady = true;
+                reportButton.Enabled = true;
             }
             finally
             {
