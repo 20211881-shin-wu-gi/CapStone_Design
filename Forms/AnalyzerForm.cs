@@ -4,6 +4,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
+using System.Collections.Generic;
 
 namespace MSIRiskAnalyzer;
 
@@ -536,9 +537,8 @@ public class AnalyzerForm : Form
                 output.AppendLine($"Product: {product} ({version})");
                 output.AppendLine();
 
-                string query =
-                    "SELECT `Action`, `Type`, `Source`, `Target` FROM `CustomAction`";
-
+                
+                // CustomAction 테이블 존재 여부 확인
                 int tableStatus =
                     MsiDatabaseIsTablePersistent(database, "CustomAction");
 
@@ -547,22 +547,6 @@ public class AnalyzerForm : Form
                 output.AppendLine(
                     $"CustomAction table status: {tableStatus}");
 
-                IntPtr view = IntPtr.Zero;
-
-                if (hasCustomActionTable)
-                {
-                    status = MsiDatabaseOpenView(database, query, out view);
-
-                    if (status != 0)
-                        throw new Exception($"CustomAction 조회 실패: {status}");
-                }
-                else
-                {
-                    output.AppendLine("CustomAction table: NOT PRESENT");
-                    output.AppendLine("No CustomAction entries to analyze.");
-                    output.AppendLine();
-                }
-
                 bool potentialFound = false;
                 bool canaryVerified = false;
                 CanaryVerificationResult? canaryEvidence = null;
@@ -570,107 +554,113 @@ public class AnalyzerForm : Form
                 int count = 0;
 
                 if (hasCustomActionTable)
-                    try
+                {
+                    // 별도 분석 모듈을 이용하여 CustomAction 정보 추출
+                    List<CustomActionInfo> actions =
+                        CustomActionAnalyzer.Read(database);
+
+                    foreach (CustomActionInfo item in actions)
                     {
-                        status = MsiViewExecute(view, IntPtr.Zero);
+                        string action = item.Action;
+                        int type = item.Type;
+                        string source = item.Source;
+                        string target = item.Target;
 
-                        if (status != 0)
-                            throw new Exception($"CustomAction 실행 실패: {status}");
+                        bool deferred = (type & 1024) != 0;
+                        bool noImpersonate = (type & 2048) != 0;
 
-                        while ((status = MsiViewFetch(view, out IntPtr record)) == 0)
+                        if (count == 0)
                         {
-                            try
+                            actionNameValue.Text = action;
+                            actionTypeValue.Text = type.ToString();
+
+                            executionValue.Text =
+                                deferred ? "Deferred" : "Immediate";
+
+                            impersonationValue.Text =
+                                noImpersonate ? "NoImpersonate" : "Default";
+                        }
+
+                        output.AppendLine($"Action: {action}");
+                        output.AppendLine($"Type: {type}");
+                        output.AppendLine($"Source: {source}");
+                        output.AppendLine($"Target: {target}");
+                        output.AppendLine($"Condition: {item.Condition}");
+
+                        if (deferred && noImpersonate)
+                        {
+                            AnalysisResult analysis =
+                                StructuredRiskAnalyzer.Analyze(
+                                    dialog.FileName,
+                                    product,
+                                    version,
+                                    action,
+                                    type,
+                                    target);
+
+                            output.AppendLine(analysis.Evidence);
+
+                            if (analysis.Risk == RiskStatus.Potential)
+                                potentialFound = true;
+
+                            if (analysis.Acl == AclStatus.Detected)
+                                writableFound = true;
+
+                            if (analysis.Risk == RiskStatus.Potential ||
+                                analysis.Risk == RiskStatus.ReviewRequired)
                             {
-                                string action = ReadString(record, 1);
-                                int type = MsiRecordGetInteger(record, 2);
-                                string source = ReadString(record, 3);
-                                string target = ReadString(record, 4);
+                                string evidencePath =
+                                    @"C:\ProgramData\MSI-Security-Lab\CanaryEvidence\execution.json";
 
-                                bool deferred = (type & 1024) != 0;
-                                bool noImpersonate = (type & 2048) != 0;
+                                string installLogPath = Path.Combine(
+                                    Path.GetDirectoryName(dialog.FileName) ?? "",
+                                    "canary-install-verification.log");
 
-                                if (count == 0)
+                                CanaryVerificationResult verification =
+                                    CanaryVerifier.Verify(
+                                        dialog.FileName,
+                                        target,
+                                        evidencePath,
+                                        installLogPath);
+
+                                if (verification.Verified)
                                 {
-                                    actionNameValue.Text = action;
-                                    actionTypeValue.Text = type.ToString();
-                                    executionValue.Text =
-                                        deferred ? "Deferred" : "Immediate";
-                                    impersonationValue.Text =
-                                        noImpersonate ? "NoImpersonate" : "Default";
+                                    canaryVerified = true;
+                                    canaryEvidence = verification;
+
+                                    output.AppendLine(
+                                        "[CANARY LAB VERIFICATION]");
+
+                                    output.AppendLine(
+                                        "Status: HISTORICAL EXECUTION VERIFIED");
+
+                                    output.AppendLine(
+                                        $"Execution User: {verification.ExecutionUser}");
+
+                                    output.AppendLine(
+                                        $"Execution Time: {verification.ExecutionTime}");
+
+                                    output.AppendLine(
+                                        $"Script Path: {verification.ScriptPath}");
                                 }
-
-                                output.AppendLine($"Action: {action}");
-                                output.AppendLine($"Type: {type}");
-                                output.AppendLine($"Source: {source}");
-                                output.AppendLine($"Target: {target}");
-                                output.AppendLine(
-                                    $"Condition: {GetActionCondition(database, action)}");
-
-                                if (deferred && noImpersonate)
-                                {
-                                    AnalysisResult analysis =
-                                        StructuredRiskAnalyzer.Analyze(
-                                            dialog.FileName,
-                                            product,
-                                            version,
-                                            action,
-                                            type,
-                                            target);
-
-                                    output.AppendLine(analysis.Evidence);
-
-                                    if (analysis.Risk == RiskStatus.Potential)
-                                        potentialFound = true;
-
-                                    if (analysis.Acl == AclStatus.Detected)
-                                        writableFound = true;
-
-                                    if (analysis.Risk == RiskStatus.Potential ||
-                                        analysis.Risk == RiskStatus.ReviewRequired)
-                                    {
-                                        string evidencePath =
-                                            @"C:\ProgramData\MSI-Security-Lab\CanaryEvidence\execution.json";
-
-                                        string installLogPath = Path.Combine(
-                                            Path.GetDirectoryName(dialog.FileName) ?? "",
-                                            "canary-install-verification.log");
-
-                                        CanaryVerificationResult verification =
-                                            CanaryVerifier.Verify(dialog.FileName, target, evidencePath, installLogPath);
-
-                                        if (verification.Verified)
-                                        {
-                                            canaryVerified = true;
-                                            canaryEvidence = verification;
-
-                                            output.AppendLine("[CANARY LAB VERIFICATION]");
-                                            output.AppendLine("Status: HISTORICAL EXECUTION VERIFIED");
-                                            output.AppendLine(
-                                                $"Execution User: {verification.ExecutionUser}");
-                                            output.AppendLine(
-                                                $"Execution Time: {verification.ExecutionTime}");
-                                            output.AppendLine(
-                                                $"Script Path: {verification.ScriptPath}");
-                                        }
-                                    }
-                                }
-
-                                output.AppendLine(new string('-', 65));
-                                count++;
-                            }
-                            finally
-                            {
-                                MsiCloseHandle(record);
                             }
                         }
 
-                        if (status != 259)
-                            throw new Exception($"CustomAction 조회 오류: {status}");
+                        output.AppendLine(new string('-', 65));
+                        count++;
                     }
-                    finally
-                    {
-                        MsiCloseHandle(view);
-                    }
+                }
+                else
+                {
+                    output.AppendLine(
+                        "CustomAction table: NOT PRESENT");
+
+                    output.AppendLine(
+                        "No CustomAction entries to analyze.");
+
+                    output.AppendLine();
+                }
+
 
                 riskValue.Text = potentialFound
                     ? "POTENTIAL"
