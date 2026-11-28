@@ -5,19 +5,46 @@ using System.Text;
 
 namespace MSIRiskAnalyzer;
 
+// MSI 실행 시퀀스 정보
+public sealed class CustomActionSequenceInfo
+{
+    public string TableName { get; set; } = "";
+
+    public string Condition { get; set; } = "";
+
+    public int Sequence { get; set; }
+}
+
 // MSI CustomAction 정보를 저장하는 데이터 모델
 public sealed class CustomActionInfo
 {
     public string Action { get; set; } = "";
+
     public int Type { get; set; }
+
     public string Source { get; set; } = "";
+
     public string Target { get; set; } = "";
+
     public string Condition { get; set; } = "";
+
+    // CustomAction이 등록된 실행 시퀀스 정보
+    public List<CustomActionSequenceInfo> SequenceEntries
+        { get; set; } = new();
 }
 
 // MSI CustomAction 테이블 추출 담당
 public static class CustomActionAnalyzer
 {
+    private static readonly string[] SequenceTables =
+    {
+        "InstallExecuteSequence",
+        "InstallUISequence",
+        "AdminExecuteSequence",
+        "AdminUISequence",
+        "AdvtExecuteSequence"
+    };
+
     [DllImport("msi.dll",
         CharSet = CharSet.Unicode,
         EntryPoint = "MsiDatabaseOpenViewW")]
@@ -88,7 +115,6 @@ public static class CustomActionAnalyzer
                     view,
                     out IntPtr record);
 
-                // 더 이상 가져올 레코드가 없는 경우
                 if (status == 259)
                     break;
 
@@ -99,9 +125,23 @@ public static class CustomActionAnalyzer
                 try
                 {
                     string action = ReadString(record, 1);
-                    int type = MsiRecordGetInteger(record, 2);
+
+                    int type = MsiRecordGetInteger(
+                        record, 2);
+
                     string source = ReadString(record, 3);
+
                     string target = ReadString(record, 4);
+
+                    // 실행 시퀀스 정보 수집
+                    List<CustomActionSequenceInfo> sequences =
+                        ReadSequenceEntries(database, action);
+
+                    // 기존 Condition 속성 호환성 유지
+                    string condition =
+                        sequences.Find(
+                            s => s.TableName == "InstallExecuteSequence"
+                        )?.Condition ?? "(not found)";
 
                     actions.Add(new CustomActionInfo
                     {
@@ -109,9 +149,8 @@ public static class CustomActionAnalyzer
                         Type = type,
                         Source = source,
                         Target = target,
-                        Condition = ReadCondition(
-                            database,
-                            action)
+                        Condition = condition,
+                        SequenceEntries = sequences
                     });
                 }
                 finally
@@ -128,13 +167,88 @@ public static class CustomActionAnalyzer
         return actions;
     }
 
-    
+    // 여러 MSI 실행 시퀀스에서 CustomAction 정보 조회
+    private static List<CustomActionSequenceInfo>
+        ReadSequenceEntries(
+            IntPtr database,
+            string action)
+    {
+        var results = new List<CustomActionSequenceInfo>();
+
+        string escapedAction = action.Replace("'", "''");
+
+        foreach (string tableName in SequenceTables)
+        {
+            string query =
+                $"SELECT `Condition`, `Sequence` FROM `{tableName}` " +
+                $"WHERE `Action`='{escapedAction}'";
+
+            uint status = MsiDatabaseOpenView(
+                database,
+                query,
+                out IntPtr view);
+
+            // 해당 MSI에 테이블이 없으면 다음 테이블 확인
+            if (status != 0)
+                continue;
+
+            try
+            {
+                status = MsiViewExecute(
+                    view,
+                    IntPtr.Zero);
+
+                if (status != 0)
+                    continue;
+
+                while (true)
+                {
+                    status = MsiViewFetch(
+                        view,
+                        out IntPtr record);
+
+                    if (status == 259)
+                        break;
+
+                    if (status != 0)
+                        break;
+
+                    try
+                    {
+                        string condition = ReadString(
+                            record, 1);
+
+                        int sequence = MsiRecordGetInteger(
+                            record, 2);
+
+                        results.Add(
+                            new CustomActionSequenceInfo
+                            {
+                                TableName = tableName,
+                                Condition = condition,
+                                Sequence = sequence
+                            });
+                    }
+                    finally
+                    {
+                        MsiCloseHandle(record);
+                    }
+                }
+            }
+            finally
+            {
+                MsiCloseHandle(view);
+            }
+        }
+
+        return results;
+    }
+
     // MSI 레코드의 문자열 필드 읽기
     private static string ReadString(
         IntPtr record,
         uint field)
     {
-        // 충분한 초기 버퍼 크기 지정
         uint bufferSize = 256;
 
         while (true)
@@ -142,7 +256,6 @@ public static class CustomActionAnalyzer
             var buffer = new StringBuilder(
                 (int)bufferSize);
 
-            // API에 실제 버퍼 크기를 전달
             uint actualSize = bufferSize;
 
             uint status = MsiRecordGetString(
@@ -151,11 +264,9 @@ public static class CustomActionAnalyzer
                 buffer,
                 ref actualSize);
 
-            // 문자열 읽기 성공
             if (status == 0)
                 return buffer.ToString();
 
-            // 버퍼 부족 시 필요한 크기로 확장
             if (status == 234)
             {
                 bufferSize = actualSize + 1;
@@ -164,59 +275,6 @@ public static class CustomActionAnalyzer
 
             throw new Exception(
                 $"문자열 읽기 실패: {status}");
-        }
-    }
-
-    // InstallExecuteSequence에서 실행 조건 조회
-    private static string ReadCondition(
-        IntPtr database,
-        string action)
-    {
-        string escapedAction = action.Replace("'", "''");
-
-        string query =
-            "SELECT `Condition` FROM `InstallExecuteSequence` " +
-            $"WHERE `Action`='{escapedAction}'";
-
-        uint status = MsiDatabaseOpenView(
-            database,
-            query,
-            out IntPtr view);
-
-        if (status != 0)
-            return "(not found)";
-
-        try
-        {
-            status = MsiViewExecute(
-                view,
-                IntPtr.Zero);
-
-            if (status != 0)
-                return "(query failed)";
-
-            status = MsiViewFetch(
-                view,
-                out IntPtr record);
-
-            if (status == 259)
-                return "(not found)";
-
-            if (status != 0)
-                return "(fetch failed)";
-
-            try
-            {
-                return ReadString(record, 1);
-            }
-            finally
-            {
-                MsiCloseHandle(record);
-            }
-        }
-        finally
-        {
-            MsiCloseHandle(view);
         }
     }
 }

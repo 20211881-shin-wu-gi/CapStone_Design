@@ -641,6 +641,32 @@ public class AnalyzerForm : Form
                         output.AppendLine($"Target: {target}");
                         output.AppendLine($"Target Description: {classification.TargetDescription}");
                         output.AppendLine($"Condition: {item.Condition}");
+
+                        output.AppendLine();
+                        output.AppendLine("[EXECUTION SEQUENCE ANALYSIS]");
+
+                        if (item.SequenceEntries.Count > 0)
+                        {
+                            foreach (var sequence in item.SequenceEntries)
+                            {
+                                output.AppendLine(
+                                    $"Sequence Table : {sequence.TableName}");
+
+                                output.AppendLine(
+                                    $"Condition      : {sequence.Condition}");
+
+                                output.AppendLine(
+                                    $"Sequence       : {sequence.Sequence}");
+
+                                output.AppendLine(new string('-', 40));
+                            }
+                        }
+                        else
+                        {
+                            output.AppendLine(
+                                "Sequence Information: NOT FOUND");
+                        }
+
                         output.AppendLine($"Deferred: {classification.IsDeferred}");
                         output.AppendLine($"NoImpersonate: {classification.NoImpersonate}");
                         output.AppendLine($"64-bit Script: {classification.Is64BitScript}");
