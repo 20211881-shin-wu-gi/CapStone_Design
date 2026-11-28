@@ -26,6 +26,11 @@ public class AnalyzerForm : Form
     private readonly Label actionTypeValue;
     private readonly Label executionValue;
     private readonly Label impersonationValue;
+
+    // CustomAction 분류 결과 표시
+    private readonly Label actionBaseTypeValue;
+    private readonly Label actionKindValue;
+
     private readonly Label reasonValue;
     private readonly TextBox resultBox;
     private string selectedMsiPath = "";
@@ -220,25 +225,42 @@ public class AnalyzerForm : Form
         writableValue = AddStatusCard(writablePanel, "사용자 쓰기 권한");
         verificationValue = AddStatusCard(verificationPanel, "실행 검증");
 
+        
+        // CustomAction 분석 패널
         var actionPanel = MakePanel(30, 385, 1140, 170);
-        AddLabel(actionPanel, "CustomAction 분석", 20, 15, 13, TextPrimary, true);
 
+        AddLabel(
+            actionPanel,
+            "CustomAction 분석",
+            20, 15, 13, TextPrimary, true);
+
+        // 항목 제목
         AddLabel(actionPanel, "Action Name", 20, 62, 9, TextMuted);
-        AddLabel(actionPanel, "Action Type", 410, 62, 9, TextMuted);
-        AddLabel(actionPanel, "Execution Mode", 690, 62, 9, TextMuted);
-        AddLabel(actionPanel, "Impersonation", 910, 62, 9, TextMuted);
+        AddLabel(actionPanel, "Action Type", 245, 62, 9, TextMuted);
+        AddLabel(actionPanel, "Base Type", 425, 62, 9, TextMuted);
+        AddLabel(actionPanel, "Execution Type", 585, 62, 9, TextMuted);
+        AddLabel(actionPanel, "Execution Mode", 785, 62, 9, TextMuted);
+        AddLabel(actionPanel, "Impersonation", 985, 62, 9, TextMuted);
 
+        // 분석 결과 표시
         actionNameValue = AddLabel(
-            actionPanel, "-", 20, 92, 12, TextPrimary, true);
+            actionPanel, "-", 20, 92, 11, TextPrimary, true);
 
         actionTypeValue = AddLabel(
-            actionPanel, "-", 410, 92, 12, TextPrimary, true);
+            actionPanel, "-", 245, 92, 11, TextPrimary, true);
+
+        actionBaseTypeValue = AddLabel(
+            actionPanel, "-", 425, 92, 11, TextPrimary, true);
+
+        actionKindValue = AddLabel(
+            actionPanel, "-", 585, 92, 11, TextPrimary, true);
 
         executionValue = AddLabel(
-            actionPanel, "-", 690, 92, 12, TextPrimary, true);
+            actionPanel, "-", 785, 92, 11, TextPrimary, true);
 
         impersonationValue = AddLabel(
-            actionPanel, "-", 910, 92, 12, TextPrimary, true);
+            actionPanel, "-", 985, 92, 11, TextPrimary, true);
+
 
         var reasonPanel = MakePanel(30, 575, 1140, 125);
         AddLabel(reasonPanel, "위험 분석 근거", 20, 15, 13, TextPrimary, true);
@@ -510,6 +532,8 @@ public class AnalyzerForm : Form
         verificationValue.Text = "NOT VERIFIED";
         actionNameValue.Text = "-";
         actionTypeValue.Text = "-";
+        actionBaseTypeValue.Text = "-";
+        actionKindValue.Text = "-";
         executionValue.Text = "-";
         impersonationValue.Text = "-";
         reasonValue.Text = "분석 중...";
@@ -569,23 +593,51 @@ public class AnalyzerForm : Form
                         bool deferred = (type & 1024) != 0;
                         bool noImpersonate = (type & 2048) != 0;
 
+                        // CustomAction 실행 유형 자동 분류
+                        CustomActionClassification classification =
+                            CustomActionClassifier.Classify(item);
+
+                        
                         if (count == 0)
                         {
                             actionNameValue.Text = action;
-                            actionTypeValue.Text = type.ToString();
 
+                            // 원본 ActionType
+                            actionTypeValue.Text =
+                                classification.OriginalType.ToString();
+
+                            // 기본 실행 유형 번호
+                            actionBaseTypeValue.Text =
+                                classification.BaseType.ToString();
+
+                            // CustomAction 유형
+                            actionKindValue.Text =
+                                classification.Kind.ToString();
+
+                            // 실행 시점
                             executionValue.Text =
-                                deferred ? "Deferred" : "Immediate";
+                                classification.IsDeferred
+                                    ? "Deferred"
+                                    : "Immediate";
 
+                            // 실행 계정 컨텍스트
                             impersonationValue.Text =
-                                noImpersonate ? "NoImpersonate" : "Default";
+                                classification.NoImpersonate
+                                    ? "NoImpersonate"
+                                    : "Impersonate";
                         }
+
 
                         output.AppendLine($"Action: {action}");
                         output.AppendLine($"Type: {type}");
+                        output.AppendLine($"Base Type: {classification.BaseType}");
+                        output.AppendLine($"Execution Type: {classification.Kind}");
+                        output.AppendLine($"Description: {classification.Description}");
                         output.AppendLine($"Source: {source}");
                         output.AppendLine($"Target: {target}");
                         output.AppendLine($"Condition: {item.Condition}");
+                        output.AppendLine($"Deferred: {classification.IsDeferred}");
+                        output.AppendLine($"NoImpersonate: {classification.NoImpersonate}");
 
                         if (deferred && noImpersonate)
                         {
