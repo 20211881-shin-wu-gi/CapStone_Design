@@ -11,7 +11,8 @@ public static class ReportExporter
     public static void ExportText(
         string savePath,
         string summary,
-        string evidence)
+        string evidence,
+        string analysisLimitations = "")
     {
         var output = new StringBuilder();
 
@@ -27,7 +28,7 @@ public static class ReportExporter
 
         output.AppendLine();
         output.AppendLine("========== ANALYSIS LIMITATIONS ==========");
-        output.AppendLine(GetLimitations());
+        output.AppendLine(GetLimitations(analysisLimitations));
 
         File.WriteAllText(
             savePath,
@@ -39,13 +40,15 @@ public static class ReportExporter
     public static void ExportHtml(
         string savePath,
         string summary,
-        string evidence)
+        string evidence,
+        string analysisLimitations = "")
     {
         // 분석 결과를 HTML 코드가 아닌 일반 텍스트로 처리
         string safeSummary = WebUtility.HtmlEncode(summary);
         string safeEvidence = WebUtility.HtmlEncode(evidence);
         string safeLimitations =
-            WebUtility.HtmlEncode(GetLimitations());
+            WebUtility.HtmlEncode(
+                GetLimitations(analysisLimitations));
 
         string html = $$"""
         <!DOCTYPE html>
@@ -158,16 +161,41 @@ public static class ReportExporter
             html,
             new UTF8Encoding(true));
     }
-
-    // 분석 결과의 과도한 해석을 방지하기 위한 안내
-    private static string GetLimitations()
+    
+    // 기본 분석 한계와 실제 분석 중 확인된 제한 사항 결합
+    private static string GetLimitations(
+        string analysisLimitations)
     {
-        return
-            "1. 본 보고서는 지정된 분석 범위의 보안 점검 결과입니다.\r\n" +
-            "2. POTENTIAL은 잠재적 위험을 의미하며 취약점 확정을 의미하지 않습니다.\r\n" +
-            "3. 실제 접근 검사는 현재 실행 사용자 기준으로 수행됩니다.\r\n" +
-            "4. 파일 삭제 및 교체 가능성은 별도로 검증하지 않았습니다.\r\n" +
-            "5. 과거 관리자 승인 설치에서의 SYSTEM 실행은 비인가 권한상승 성공을 의미하지 않습니다.\r\n" +
-            "6. 위험 미탐지는 해당 MSI의 전체 보안 안전성을 보장하지 않습니다.";
+        var output = new StringBuilder();
+
+        output.AppendLine(
+            "1. 본 보고서는 지정된 분석 범위의 보안 점검 결과입니다.");
+
+        output.AppendLine(
+            "2. POTENTIAL은 잠재적 위험을 의미하며 취약점 확정을 의미하지 않습니다.");
+
+        output.AppendLine(
+            "3. 실제 접근 검사는 현재 실행 사용자 기준으로 수행됩니다.");
+
+        output.AppendLine(
+            "4. 파일 삭제 및 교체 가능성은 별도로 검증하지 않았습니다.");
+
+        output.AppendLine(
+            "5. 과거 관리자 승인 설치에서의 SYSTEM 실행은 비인가 권한상승 성공을 의미하지 않습니다.");
+
+        output.AppendLine(
+            "6. 위험 미탐지는 해당 MSI의 전체 보안 안전성을 보장하지 않습니다.");
+
+        if (!string.IsNullOrWhiteSpace(analysisLimitations))
+        {
+            output.AppendLine();
+            output.AppendLine(
+                "[실제 분석에서 확인된 제한 사항]");
+
+            output.AppendLine(analysisLimitations);
+        }
+
+        return output.ToString();
     }
+
 }

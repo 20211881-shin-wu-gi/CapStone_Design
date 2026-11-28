@@ -38,6 +38,8 @@ public class AnalyzerForm : Form
     // 마지막으로 완료된 MSI 분석 보고서 데이터
     private string reportSummary = "";
     private string reportEvidence = "";
+    // 분석 결과에 따른 동적 제한 사항
+    private string reportLimitations = "";
 
     // 분석 완료 여부
     private bool reportReady = false;
@@ -342,14 +344,16 @@ public class AnalyzerForm : Form
                 ReportExporter.ExportHtml(
                     dialog.FileName,
                     reportSummary,
-                    reportEvidence);
+                    reportEvidence,
+                    reportLimitations);
             }
             else if (extension == ".txt")
             {
                 ReportExporter.ExportText(
                     dialog.FileName,
                     reportSummary,
-                    reportEvidence);
+                    reportEvidence,
+                    reportLimitations);
             }
             else
             {
@@ -524,6 +528,7 @@ public class AnalyzerForm : Form
         reportReady = false;
         reportSummary = "";
         reportEvidence = "";
+        reportLimitations = "";
         reportButton.Enabled = false;
         fileNameValue.Text = Path.GetFileName(dialog.FileName);
         productValue.Text = "분석 중...";
@@ -583,6 +588,7 @@ public class AnalyzerForm : Form
                     List<CustomActionInfo> actions =
                         CustomActionAnalyzer.Read(database);
 
+                    
                     foreach (CustomActionInfo item in actions)
                     {
                         string action = item.Action;
@@ -590,117 +596,206 @@ public class AnalyzerForm : Form
                         string source = item.Source;
                         string target = item.Target;
 
-                        bool deferred = (type & 1024) != 0;
-                        bool noImpersonate = (type & 2048) != 0;
-
                         // CustomAction 실행 유형 자동 분류
                         CustomActionClassification classification =
                             CustomActionClassifier.Classify(item);
 
-                        
+                        bool elevatedCandidate =
+                            classification.IsDeferred &&
+                            classification.NoImpersonate;
+
                         if (count == 0)
                         {
                             actionNameValue.Text = action;
 
-                            // 원본 ActionType
                             actionTypeValue.Text =
                                 classification.OriginalType.ToString();
 
-                            // 기본 실행 유형 번호
                             actionBaseTypeValue.Text =
                                 classification.BaseType.ToString();
 
-                            // CustomAction 유형
                             actionKindValue.Text =
                                 classification.Kind.ToString();
 
-                            // 실행 시점
                             executionValue.Text =
                                 classification.IsDeferred
                                     ? "Deferred"
                                     : "Immediate";
 
-                            // 실행 계정 컨텍스트
                             impersonationValue.Text =
                                 classification.NoImpersonate
                                     ? "NoImpersonate"
                                     : "Impersonate";
                         }
 
-
+                        // 모든 CustomAction 기본 정보 출력
+                        output.AppendLine();
+                        output.AppendLine("========== CUSTOMACTION CLASSIFICATION ==========");
                         output.AppendLine($"Action: {action}");
-                        output.AppendLine($"Type: {type}");
+                        output.AppendLine($"Original Type: {classification.OriginalType}");
                         output.AppendLine($"Base Type: {classification.BaseType}");
                         output.AppendLine($"Execution Type: {classification.Kind}");
                         output.AppendLine($"Description: {classification.Description}");
                         output.AppendLine($"Source: {source}");
+                        output.AppendLine($"Source Description: {classification.SourceDescription}");
                         output.AppendLine($"Target: {target}");
+                        output.AppendLine($"Target Description: {classification.TargetDescription}");
                         output.AppendLine($"Condition: {item.Condition}");
                         output.AppendLine($"Deferred: {classification.IsDeferred}");
                         output.AppendLine($"NoImpersonate: {classification.NoImpersonate}");
+                        output.AppendLine($"64-bit Script: {classification.Is64BitScript}");
+                        output.AppendLine($"Elevated Candidate: {elevatedCandidate}");
 
-                        if (deferred && noImpersonate)
+                        // 고권한 실행 후보가 아닌 경우 ACL 위험 분석 생략
+                        if (!elevatedCandidate)
                         {
-                            AnalysisResult analysis =
-                                StructuredRiskAnalyzer.Analyze(
-                                    dialog.FileName,
-                                    product,
-                                    version,
-                                    action,
-                                    type,
-                                    target);
+                            output.AppendLine();
+                            output.AppendLine("Risk Analysis: NOT REQUIRED BY CURRENT RULES");
+                            output.AppendLine(
+                                "Reason: Deferred + NoImpersonate 조건이 확인되지 않았습니다.");
+                        }
+                        // 고권한 실행 후보인 경우 기존 분석 엔진 실행
+                        else
+                        {
+                            bool supportedPath =
+                                classification.BaseType == 34 &&
+                                classification.Kind == CustomActionKind.Exe &&
+                                target.Contains(
+                                    "-File",
+                                    StringComparison.OrdinalIgnoreCase);
 
-                            output.AppendLine(analysis.Evidence);
-
-                            if (analysis.Risk == RiskStatus.Potential)
-                                potentialFound = true;
-
-                            if (analysis.Acl == AclStatus.Detected)
-                                writableFound = true;
-
-                            if (analysis.Risk == RiskStatus.Potential ||
-                                analysis.Risk == RiskStatus.ReviewRequired)
+                            if (supportedPath)
                             {
-                                string evidencePath =
-                                    @"C:\ProgramData\MSI-Security-Lab\CanaryEvidence\execution.json";
-
-                                string installLogPath = Path.Combine(
-                                    Path.GetDirectoryName(dialog.FileName) ?? "",
-                                    "canary-install-verification.log");
-
-                                CanaryVerificationResult verification =
-                                    CanaryVerifier.Verify(
+                                AnalysisResult analysis =
+                                    StructuredRiskAnalyzer.Analyze(
                                         dialog.FileName,
-                                        target,
-                                        evidencePath,
-                                        installLogPath);
+                                        product,
+                                        version,
+                                        action,
+                                        type,
+                                        target);
 
-                                if (verification.Verified)
+                                output.AppendLine();
+                                output.AppendLine(
+                                    "========== STRUCTURED ANALYSIS RESULT ==========");
+
+                                output.AppendLine($"Action Name          : {analysis.ActionName}");
+                                output.AppendLine($"Original Action Type : {analysis.ActionType}");
+                                output.AppendLine($"Base Action Type     : {analysis.BaseActionType}");
+                                output.AppendLine($"Execution Type       : {analysis.ActionKind}");
+                                output.AppendLine($"Description          : {analysis.ActionDescription}");
+                                output.AppendLine($"Deferred             : {analysis.IsDeferred}");
+                                output.AppendLine($"NoImpersonate        : {analysis.NoImpersonate}");
+                                output.AppendLine(
+                                    $"Path Analysis        : {(analysis.PathAnalysisSupported ? "SUPPORTED" : "NOT SUPPORTED")}");
+
+                                if (!string.IsNullOrWhiteSpace(
+                                    analysis.AnalysisLimitation))
                                 {
-                                    canaryVerified = true;
-                                    canaryEvidence = verification;
-
                                     output.AppendLine(
-                                        "[CANARY LAB VERIFICATION]");
+                                        $"Analysis Limitation  : {analysis.AnalysisLimitation}");
 
-                                    output.AppendLine(
-                                        "Status: HISTORICAL EXECUTION VERIFIED");
-
-                                    output.AppendLine(
-                                        $"Execution User: {verification.ExecutionUser}");
-
-                                    output.AppendLine(
-                                        $"Execution Time: {verification.ExecutionTime}");
-
-                                    output.AppendLine(
-                                        $"Script Path: {verification.ScriptPath}");
+                                    reportLimitations +=
+                                        $"- {analysis.ActionName}: {analysis.AnalysisLimitation}" +
+                                        Environment.NewLine;
                                 }
+
+                                output.AppendLine($"ACL Status           : {analysis.Acl}");
+                                output.AppendLine($"ACL Based Risk       : {analysis.AclBasedRisk}");
+                                output.AppendLine($"Final Risk           : {analysis.Risk}");
+                                output.AppendLine($"ACL Verification     : {analysis.Verification}");
+
+                                output.AppendLine();
+                                output.AppendLine(analysis.Evidence);
+
+                                // 위험 결과 집계
+                                if (analysis.Risk == RiskStatus.Potential)
+                                    potentialFound = true;
+
+                                if (analysis.Acl == AclStatus.Detected)
+                                    writableFound = true;
+
+                                // 기존 Canary 검증 유지
+                                if (analysis.Risk == RiskStatus.Potential ||
+                                    analysis.Risk == RiskStatus.ReviewRequired)
+                                {
+                                    string evidencePath =
+                                        @"C:\ProgramData\MSI-Security-Lab\CanaryEvidence\execution.json";
+
+                                    string installLogPath = Path.Combine(
+                                        Path.GetDirectoryName(dialog.FileName) ?? "",
+                                        "canary-install-verification.log");
+
+                                    CanaryVerificationResult verification =
+                                        CanaryVerifier.Verify(
+                                            dialog.FileName,
+                                            target,
+                                            evidencePath,
+                                            installLogPath);
+
+                                    if (verification.Verified)
+                                    {
+                                        canaryVerified = true;
+                                        canaryEvidence = verification;
+
+                                        output.AppendLine();
+                                        output.AppendLine("[CANARY LAB VERIFICATION]");
+                                        output.AppendLine(
+                                            "Status: HISTORICAL EXECUTION VERIFIED");
+
+                                        output.AppendLine(
+                                            $"Execution User: {verification.ExecutionUser}");
+
+                                        output.AppendLine(
+                                            $"Execution Time: {verification.ExecutionTime}");
+
+                                        output.AppendLine(
+                                            $"Script Path: {verification.ScriptPath}");
+                                    }
+                                }
+                            }
+                            else
+                            {
+                                // 현재 ACL 분석기가 지원하지 않는 실행 유형
+                                string limitation =
+                                    classification.Kind switch
+                                    {
+                                        CustomActionKind.Dll =>
+                                            "DLL CustomAction의 실제 파일 경로 및 Binary/File 테이블 분석은 아직 지원하지 않습니다.",
+
+                                        CustomActionKind.Exe =>
+                                            "일반 EXE CustomAction의 실행 경로 분석은 아직 지원하지 않습니다.",
+
+                                        CustomActionKind.JScript =>
+                                            "JScript CustomAction의 스크립트 및 실행 경로 분석은 아직 지원하지 않습니다.",
+
+                                        CustomActionKind.VBScript =>
+                                            "VBScript CustomAction의 스크립트 및 실행 경로 분석은 아직 지원하지 않습니다.",
+
+                                        _ =>
+                                            "현재 분석 엔진에서 해당 CustomAction의 ACL 경로 분석을 지원하지 않습니다."
+                                    };
+
+                                output.AppendLine();
+                                output.AppendLine(
+                                    "========== ANALYSIS LIMITATION ==========");
+
+                                output.AppendLine(
+                                    "Path Analysis: NOT SUPPORTED");
+
+                                output.AppendLine(
+                                    $"Reason: {limitation}");
+
+                                reportLimitations +=
+                                    $"- {action}: {limitation}" +
+                                    Environment.NewLine;
                             }
                         }
 
                         output.AppendLine(new string('-', 65));
                         count++;
                     }
+
                 }
                 else
                 {
@@ -835,6 +930,18 @@ public class AnalyzerForm : Form
                     $"CustomActions : {count}");
 
                 summary.AppendLine();
+                summary.AppendLine("[CustomAction Analysis]");
+
+                summary.AppendLine(
+                    $"Analyzed Actions : {count}");
+
+                summary.AppendLine(
+                    $"Risk Status      : {riskValue.Text}");
+
+                summary.AppendLine(
+                    $"Verification     : {verificationValue.Text}");
+
+                summary.AppendLine();
                 summary.AppendLine(
                     $"Risk Status   : {riskValue.Text}");
 
@@ -848,9 +955,13 @@ public class AnalyzerForm : Form
                 summary.AppendLine("[Risk Explanation]");
                 summary.AppendLine(reasonValue.Text);
 
-                // 분석 결과를 별도로 보관
                 reportSummary = summary.ToString();
                 reportEvidence = output.ToString();
+
+                reportLimitations =
+                    string.IsNullOrWhiteSpace(reportLimitations)
+                        ? ""
+                        : reportLimitations.Trim();
 
                 // 분석이 완료된 경우에만 보고서 저장 허용
                 reportReady = true;

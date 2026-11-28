@@ -23,16 +23,35 @@ public enum VerificationStatus
 
 public sealed class AnalysisResult
 {
+    // MSI 기본 정보
     public string FilePath { get; set; } = "";
     public string ProductName { get; set; } = "";
     public string ProductVersion { get; set; } = "";
 
+    // CustomAction 기본 정보
     public string ActionName { get; set; } = "";
     public int ActionType { get; set; }
     public string TargetPath { get; set; } = "";
 
-    public RiskStatus Risk { get; set; } = RiskStatus.Unknown;
-    public AclStatus Acl { get; set; } = AclStatus.Unknown;
+    // CustomAction 분류 정보
+    public int BaseActionType { get; set; }
+
+    public CustomActionKind ActionKind { get; set; }
+        = CustomActionKind.Unknown;
+
+    public string ActionDescription { get; set; } = "";
+
+    // 실행 속성
+    public bool IsDeferred { get; set; }
+    public bool NoImpersonate { get; set; }
+
+    // 위험 분석 결과
+    public RiskStatus Risk { get; set; }
+        = RiskStatus.Unknown;
+
+    public AclStatus Acl { get; set; }
+        = AclStatus.Unknown;
+
     public VerificationStatus Verification { get; set; }
         = VerificationStatus.NotVerified;
 
@@ -40,11 +59,17 @@ public sealed class AnalysisResult
     public RiskStatus AclBasedRisk { get; set; }
         = RiskStatus.Unknown;
 
-    // 현재 실행 사용자 기준 파일 접근 검사 결과
+    // 현재 실행 사용자 기준 접근 검사
     public EffectiveAccessResult? EffectiveAccess { get; set; }
 
-    // ACL과 실제 접근 검사 결과의 비교 설명
+    // 접근 검사 결과 설명
     public string AccessAssessment { get; set; } = "";
 
+    // 분석 범위 및 한계
+    public bool PathAnalysisSupported { get; set; }
+
+    public string AnalysisLimitation { get; set; } = "";
+
+    // 분석 증거
     public string Evidence { get; set; } = "";
 }
