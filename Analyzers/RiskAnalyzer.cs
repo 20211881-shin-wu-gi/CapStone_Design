@@ -31,20 +31,58 @@ public static class RiskAnalyzer
         int actionType,
         string target)
     {
+        
+        var actionInfo = new CustomActionInfo
+        {
+            Action = actionName,
+            Type = actionType,
+            Source = "",
+            Target = target,
+            Condition = ""
+        };
+
+        // CustomAction 유형 분류
+        CustomActionClassification classification =
+            CustomActionClassifier.Classify(actionInfo);
+
         var result = new AnalysisResult
         {
             FilePath = filePath,
             ProductName = productName,
             ProductVersion = productVersion,
+
             ActionName = actionName,
             ActionType = actionType,
             TargetPath = target,
+
+            // CustomAction 분류 결과
+            BaseActionType = classification.BaseType,
+            ActionKind = classification.Kind,
+            ActionDescription = classification.Description,
+
+            // 실행 속성
+            IsDeferred = classification.IsDeferred,
+            NoImpersonate = classification.NoImpersonate,
+
             Risk = RiskStatus.Unknown,
             Acl = AclStatus.Unknown,
-            Verification = VerificationStatus.NotVerified
+            Verification = VerificationStatus.NotVerified,
+
+            PathAnalysisSupported = false
         };
 
+
         var output = new StringBuilder();
+        output.AppendLine();
+        output.AppendLine("========== CUSTOMACTION CLASSIFICATION ==========");
+        output.AppendLine($"Action Name       : {actionName}");
+        output.AppendLine($"Original Type     : {classification.OriginalType}");
+        output.AppendLine($"Base Type         : {classification.BaseType}");
+        output.AppendLine($"Execution Type    : {classification.Kind}");
+        output.AppendLine($"Description       : {classification.Description}");
+        output.AppendLine($"Deferred          : {classification.IsDeferred}");
+        output.AppendLine($"NoImpersonate     : {classification.NoImpersonate}");
+
         output.AppendLine();
         output.AppendLine("========== ACL & RISK ANALYSIS ==========");
         output.AppendLine($"CustomAction : {actionName}");
@@ -56,7 +94,17 @@ public static class RiskAnalyzer
 
         if (!match.Success)
         {
-            output.AppendLine("Reason : Supported PowerShell -File path not found.");
+            result.PathAnalysisSupported = false;
+
+            result.AnalysisLimitation =
+                "현재 ACL 경로 분석은 PowerShell -File 대상만 지원합니다.";
+
+            output.AppendLine(
+                "Path Analysis : NOT SUPPORTED");
+
+            output.AppendLine(
+                $"Limitation : {result.AnalysisLimitation}");
+
             result.Evidence = output.ToString();
             return result;
         }
@@ -72,10 +120,24 @@ public static class RiskAnalyzer
         if (!Path.IsPathFullyQualified(scriptPath) ||
             !File.Exists(scriptPath))
         {
-            output.AppendLine("Reason : Script path missing or unresolved.");
+            result.PathAnalysisSupported = false;
+
+            result.AnalysisLimitation =
+                "대상 스크립트 경로가 없거나 실제 파일을 확인할 수 없습니다.";
+
+            output.AppendLine(
+                "Path Analysis : UNRESOLVED");
+
+            output.AppendLine(
+                $"Limitation : {result.AnalysisLimitation}");
+
             result.Evidence = output.ToString();
             return result;
         }
+
+        // 실제 파일 경로 확인 완료
+        result.PathAnalysisSupported = true;
+        result.AnalysisLimitation = "";
 
         bool elevatedCandidate =
             (actionType & 1024) != 0 &&
@@ -118,12 +180,32 @@ public static class RiskAnalyzer
             directParentAcl == AclCheck.Unknown ||
             ancestorAcl == AclCheck.Unknown;
 
-        // 대상 파일의 변경 관련 ACL 검출 여부
+        
+        // 대상 파일 ACL 상태와 전체 경로 위험 상태를 분리
         result.Acl = fileWritable
             ? AclStatus.Detected
-            : unknown || directoryReview
+            : unknown
                 ? AclStatus.Unknown
                 : AclStatus.NotConfirmed;
+
+        // 상위 디렉터리의 수정 권한은 별도의 위험 검토로 반영
+        if (elevatedCandidate && fileWritable)
+        {
+            result.Risk = RiskStatus.Potential;
+        }
+        else if (directoryReview)
+        {
+            result.Risk = RiskStatus.ReviewRequired;
+        }
+        else if (unknown)
+        {
+            result.Risk = RiskStatus.Unknown;
+        }
+        else
+        {
+            result.Risk = RiskStatus.ReviewRequired;
+        }
+
 
         // 상위 디렉터리 권한만으로 POTENTIAL을 확정하지 않음
         if (elevatedCandidate && fileWritable)
@@ -177,6 +259,11 @@ public static class RiskAnalyzer
         output.AppendLine($"Elevated Candidate : {elevatedCandidate}");
         output.AppendLine($"User Writable      : {result.Acl}");
         output.AppendLine($"Risk Status        : {result.Risk}");
+        output.AppendLine($"Path Analysis      : {result.PathAnalysisSupported}");
+        output.AppendLine($"Base Action Type   : {result.BaseActionType}");
+        output.AppendLine($"Execution Type     : {result.ActionKind}");
+        output.AppendLine($"Deferred           : {result.IsDeferred}");
+        output.AppendLine($"NoImpersonate      : {result.NoImpersonate}");
         output.AppendLine("Verification       : NOT VERIFIED");
 
         output.AppendLine();
@@ -335,6 +422,13 @@ public static class RiskAnalyzer
         output.AppendLine(
             "Note : Unauthorized privilege escalation is not confirmed.");
 
+
+        // ACL 분석 최종 반환값 확인
+        output.AppendLine();
+        output.AppendLine("========== FINAL RESULT DEBUG ==========");
+        output.AppendLine($"ACL Result : {result.Acl}");
+        output.AppendLine($"Risk Result : {result.Risk}");
+        output.AppendLine($"ACL Based Risk : {result.AclBasedRisk}");
 
         result.Evidence = output.ToString();
         return result;
