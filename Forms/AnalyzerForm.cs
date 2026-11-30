@@ -507,7 +507,148 @@ public class AnalyzerForm : Form
                 output.AppendLine($"Product: {product} ({version})");
                 output.AppendLine();
 
-                
+                // MSI Directory 테이블 분석
+                output.AppendLine(
+                    "========== MSI DIRECTORY ANALYSIS ==========");
+
+                try
+                {
+                    // Directory 테이블 존재 여부 확인
+                    bool hasDirectoryTable =
+                        MsiDatabaseReader.TableExists(
+                            database, "Directory");
+
+                    if (!hasDirectoryTable)
+                    {
+                        output.AppendLine("Table Status: NOT PRESENT");
+                        output.AppendLine("Total Directories: 0");
+                    }
+                    else
+                    {
+                        // Directory 테이블의 전체 레코드 수집
+                        List<MsiDirectoryInfo> directories =
+                            MsiDirectoryAnalyzer.Read(database);
+
+                        output.AppendLine(
+                            directories.Count > 0
+                                ? "Table Status: PRESENT"
+                                : "Table Status: EMPTY");
+
+                        output.AppendLine(
+                            $"Total Directories: {directories.Count}");
+
+                        output.AppendLine();
+
+                        // 개별 디렉터리 정보 출력
+                        foreach (MsiDirectoryInfo directory in directories)
+                        {
+                            string parent =
+                                string.IsNullOrEmpty(directory.ParentDirectory)
+                                    ? "(none)"
+                                    : directory.ParentDirectory;
+
+                            output.AppendLine(
+                                $"Directory Key    : {directory.Directory}");
+
+                            output.AppendLine(
+                                $"Parent Directory : {parent}");
+
+                            output.AppendLine(
+                                $"DefaultDir       : {directory.DefaultDir}");
+
+                            // DefaultDir 형식 해석 결과 출력
+                            output.AppendLine(
+                                $"Parse Status     : " +
+                                $"{(directory.IsDefaultDirValid ? "PARSED" : "INVALID FORMAT")}");
+
+                            if (directory.IsDefaultDirValid)
+                            {
+                                output.AppendLine(
+                                    $"Target Short Name: {directory.TargetShortName}");
+
+                                output.AppendLine(
+                                    $"Target Long Name : {directory.TargetLongName}");
+
+                                output.AppendLine(
+                                    $"Target Name      : {directory.TargetName}");
+
+                                output.AppendLine(
+                                    $"Source Short Name: {directory.SourceShortName}");
+
+                                output.AppendLine(
+                                    $"Source Long Name : {directory.SourceLongName}");
+
+                                output.AppendLine(
+                                    $"Source Name      : {directory.SourceName}");
+
+                                output.AppendLine(
+                                    $"Target Is Parent : {directory.IsTargetParentDirectory}");
+
+                                output.AppendLine(
+                                    $"Source Is Parent : {directory.IsSourceParentDirectory}");
+                            }
+
+                            output.AppendLine(
+                                $"Parse Reason     : {directory.DefaultDirAnalysisReason}");
+
+                            // 디렉터리 계층 구조 분석 결과 출력
+                            output.AppendLine(
+                                $"Hierarchy Status: {directory.HierarchyStatus}");
+
+                            if (directory.HierarchyStatus == "RESOLVED")
+                            {
+                                output.AppendLine(
+                                    $"Hierarchy Path  : {directory.HierarchyPath}");
+
+                                output.AppendLine(
+                                    $"Hierarchy Depth : {directory.HierarchyDepth}");
+                            }
+
+                            output.AppendLine(
+                                $"Hierarchy Reason: {directory.HierarchyAnalysisReason}");
+
+                            // 예상 설치 경로 해석 결과 출력
+                            output.AppendLine(
+                                $"Target Path Status: {directory.TargetPathStatus}");
+
+                            output.AppendLine(
+                                $"Estimated Target Path: " +
+                                $"{(string.IsNullOrEmpty(directory.EstimatedTargetPath)
+                                    ? "(not resolved)"
+                                    : directory.EstimatedTargetPath)}");
+
+                            output.AppendLine(
+                                $"Runtime Path Verification Required: " +
+                                $"{directory.RuntimePathVerificationRequired}");
+
+                            output.AppendLine(
+                                $"Target Path Reason: {directory.TargetPathAnalysisReason}");
+
+                            output.AppendLine(
+                                "----------------------------------------");
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // Directory 분석 실패와 기존 CustomAction 분석을 구분
+                    output.AppendLine("Table Status: ERROR");
+                    output.AppendLine($"Reason: {ex.Message}");
+
+                    output.AppendLine(
+                        "Note: Directory analysis is incomplete.");
+
+                    output.AppendLine(
+                        "Note: CustomAction analysis will continue.");
+                }
+
+                // 정적 디렉터리 분석의 한계 명시
+                output.AppendLine(
+                    "Note: Directory table entries do not confirm " +
+                    "actual runtime installation paths.");
+
+                output.AppendLine();
+
                 // CustomAction 테이블 존재 여부 및 상태 확인
                 int tableStatus =
                     MsiDatabaseReader.GetTableStatus(
