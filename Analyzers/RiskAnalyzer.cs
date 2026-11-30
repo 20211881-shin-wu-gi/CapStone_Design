@@ -61,7 +61,9 @@ public static class RiskAnalyzer
             ActionDescription = classification.Description,
 
             // 실행 속성
-            IsDeferred = classification.IsDeferred,
+            IsDeferred =
+                classification.ExecutionMode ==
+                CustomActionExecutionMode.Deferred,
             NoImpersonate = classification.NoImpersonate,
 
             // 실행 모드 분석 결과 저장
@@ -87,8 +89,12 @@ public static class RiskAnalyzer
         output.AppendLine($"Base Type         : {classification.BaseType}");
         output.AppendLine($"Execution Type    : {classification.Kind}");
         output.AppendLine($"Description       : {classification.Description}");
-        output.AppendLine($"Deferred          : {classification.IsDeferred}");
-        output.AppendLine($"NoImpersonate     : {classification.NoImpersonate}");
+        output.AppendLine($"Execution Mode    : {result.ExecutionMode}");
+        output.AppendLine($"InScript          : {result.IsInScript}");
+        output.AppendLine($"Deferred          : {result.IsDeferred}");
+        output.AppendLine($"Mode Valid        : {result.IsExecutionModeValid}");
+        output.AppendLine($"NoImpersonate     : {result.NoImpersonate}");
+        output.AppendLine($"Elevated Candidate: {result.IsElevatedCandidate}");
 
         output.AppendLine();
         output.AppendLine("========== ACL & RISK ANALYSIS ==========");
@@ -146,9 +152,9 @@ public static class RiskAnalyzer
         result.PathAnalysisSupported = true;
         result.AnalysisLimitation = "";
 
+        // 분류기에서 계산한 고권한 실행 후보 판정 사용
         bool elevatedCandidate =
-            (actionType & 1024) != 0 &&
-            (actionType & 2048) != 0;
+            result.IsElevatedCandidate;
 
         
         // 대상 스크립트 파일의 ACL 검사
@@ -195,27 +201,12 @@ public static class RiskAnalyzer
                 ? AclStatus.Unknown
                 : AclStatus.NotConfirmed;
 
-        // 상위 디렉터리의 수정 권한은 별도의 위험 검토로 반영
-        if (elevatedCandidate && fileWritable)
-        {
-            result.Risk = RiskStatus.Potential;
-        }
-        else if (directoryReview)
+        // 실행 모드 및 ACL 분석 결과를 기반으로 위험 판정
+        if (!result.IsExecutionModeValid)
         {
             result.Risk = RiskStatus.ReviewRequired;
         }
-        else if (unknown)
-        {
-            result.Risk = RiskStatus.Unknown;
-        }
-        else
-        {
-            result.Risk = RiskStatus.ReviewRequired;
-        }
-
-
-        // 상위 디렉터리 권한만으로 POTENTIAL을 확정하지 않음
-        if (elevatedCandidate && fileWritable)
+        else if (elevatedCandidate && fileWritable)
         {
             result.Risk = RiskStatus.Potential;
         }
@@ -269,21 +260,50 @@ public static class RiskAnalyzer
         output.AppendLine($"Path Analysis      : {result.PathAnalysisSupported}");
         output.AppendLine($"Base Action Type   : {result.BaseActionType}");
         output.AppendLine($"Execution Type     : {result.ActionKind}");
+        output.AppendLine($"Execution Mode     : {result.ExecutionMode}");
+        output.AppendLine($"InScript           : {result.IsInScript}");
         output.AppendLine($"Deferred           : {result.IsDeferred}");
+        output.AppendLine($"Mode Valid         : {result.IsExecutionModeValid}");
         output.AppendLine($"NoImpersonate      : {result.NoImpersonate}");
         output.AppendLine("Verification       : NOT VERIFIED");
 
         output.AppendLine();
         output.AppendLine("========== PRE-INSTALL SECURITY REVIEW ==========");
 
-        if (result.Risk == RiskStatus.Potential)
+        // 유효하지 않은 실행 모드에 대한 검토 안내
+        if (!result.IsExecutionModeValid)
+        {
+            output.AppendLine(
+                "Assessment : EXECUTION MODE REVIEW REQUIRED");
+
+            output.AppendLine(
+                $"Reason : {result.ExecutionModeDescription}");
+
+            output.AppendLine(
+                "Action : Review CustomAction execution flags.");
+
+            output.AppendLine(
+                "Invalid execution flags do not confirm a security vulnerability.");
+        }
+        else if (result.Risk == RiskStatus.Potential)
         {
             output.AppendLine("Assessment : POTENTIAL PRIVILEGE RISK");
             output.AppendLine();
             output.AppendLine("[Risk Explanation]");
-            output.AppendLine("The MSI contains a Deferred + NoImpersonate CustomAction.");
-            output.AppendLine("The referenced script or its parent directory has");
-            output.AppendLine("write permissions granted to a broad user group.");
+            output.AppendLine(
+                $"Execution Mode : {result.ExecutionMode}");
+
+            output.AppendLine(
+                "The CustomAction is an elevated execution candidate.");
+
+            output.AppendLine(
+                "Modification-related ACL permissions were detected");
+
+            output.AppendLine(
+                "on the target script for a broad user group.");
+
+            output.AppendLine(
+                "Effective write access requires separate verification.");
             output.AppendLine("If the action runs with elevated privileges,");
             output.AppendLine("modified script content may execute with those privileges.");
 
