@@ -9,6 +9,17 @@ namespace MSIRiskAnalyzer;
 
 public static class RiskAnalyzer
 {
+    // Windows 파일 시스템 Generic 권한 비트 정의
+    private const uint GenericRead = 0x80000000;
+    private const uint GenericWrite = 0x40000000;
+    private const uint GenericExecute = 0x20000000;
+    private const uint GenericAll = 0x10000000;
+
+    // 전체 Generic 권한 비트 마스크
+    private const uint GenericMask =
+        GenericRead | GenericWrite |
+        GenericExecute | GenericAll;
+
     private static readonly string[] BroadGroupSids =
     {
         "S-1-1-0",
@@ -81,20 +92,8 @@ public static class RiskAnalyzer
         };
 
 
+        // ACL 및 위험 분석의 상세 근거 생성
         var output = new StringBuilder();
-        output.AppendLine();
-        output.AppendLine("========== CUSTOMACTION CLASSIFICATION ==========");
-        output.AppendLine($"Action Name       : {actionName}");
-        output.AppendLine($"Original Type     : {classification.OriginalType}");
-        output.AppendLine($"Base Type         : {classification.BaseType}");
-        output.AppendLine($"Execution Type    : {classification.Kind}");
-        output.AppendLine($"Description       : {classification.Description}");
-        output.AppendLine($"Execution Mode    : {result.ExecutionMode}");
-        output.AppendLine($"InScript          : {result.IsInScript}");
-        output.AppendLine($"Deferred          : {result.IsDeferred}");
-        output.AppendLine($"Mode Valid        : {result.IsExecutionModeValid}");
-        output.AppendLine($"NoImpersonate     : {result.NoImpersonate}");
-        output.AppendLine($"Elevated Candidate: {result.IsElevatedCandidate}");
 
         output.AppendLine();
         output.AppendLine("========== ACL & RISK ANALYSIS ==========");
@@ -193,11 +192,6 @@ public static class RiskAnalyzer
         // 실제 파일 경로 확인 완료
         result.PathAnalysisSupported = true;
         result.AnalysisLimitation = "";
-
-        // 분류기에서 계산한 고권한 실행 후보 판정 사용
-        bool elevatedCandidate =
-            result.IsElevatedCandidate;
-
         
         // 대상 스크립트 파일의 ACL 검사
         AclCheck fileAcl = CheckAcl(
@@ -259,12 +253,9 @@ public static class RiskAnalyzer
                 ? AclStatus.Unknown
                 : AclStatus.NotConfirmed;
 
-        // 실행 모드 및 ACL 분석 결과를 기반으로 위험 판정
-        if (!result.IsExecutionModeValid)
-        {
-            result.Risk = RiskStatus.ReviewRequired;
-        }
-        else if (elevatedCandidate && fileWritable)
+        // ACL 분석 결과를 기반으로 위험 판정
+        // 실행 모드 유효성과 고권한 실행 후보 여부는 앞에서 확인함
+        if (fileWritable)
         {
             result.Risk = RiskStatus.Potential;
         }
@@ -310,40 +301,11 @@ public static class RiskAnalyzer
                 "target file modification.");
         }
 
-
-        output.AppendLine();
-        output.AppendLine($"Elevated Candidate : {elevatedCandidate}");
-        output.AppendLine($"User Writable      : {result.Acl}");
-        output.AppendLine($"Risk Status        : {result.Risk}");
-        output.AppendLine($"Path Analysis      : {result.PathAnalysisSupported}");
-        output.AppendLine($"Base Action Type   : {result.BaseActionType}");
-        output.AppendLine($"Execution Type     : {result.ActionKind}");
-        output.AppendLine($"Execution Mode     : {result.ExecutionMode}");
-        output.AppendLine($"InScript           : {result.IsInScript}");
-        output.AppendLine($"Deferred           : {result.IsDeferred}");
-        output.AppendLine($"Mode Valid         : {result.IsExecutionModeValid}");
-        output.AppendLine($"NoImpersonate      : {result.NoImpersonate}");
-        output.AppendLine("Verification       : NOT VERIFIED");
-
         output.AppendLine();
         output.AppendLine("========== PRE-INSTALL SECURITY REVIEW ==========");
 
-        // 유효하지 않은 실행 모드에 대한 검토 안내
-        if (!result.IsExecutionModeValid)
-        {
-            output.AppendLine(
-                "Assessment : EXECUTION MODE REVIEW REQUIRED");
-
-            output.AppendLine(
-                $"Reason : {result.ExecutionModeDescription}");
-
-            output.AppendLine(
-                "Action : Review CustomAction execution flags.");
-
-            output.AppendLine(
-                "Invalid execution flags do not confirm a security vulnerability.");
-        }
-        else if (result.Risk == RiskStatus.Potential)
+        // 잠재적 권한상승 위험에 대한 보안 검토 안내
+        if (result.Risk == RiskStatus.Potential)
         {
             output.AppendLine("Assessment : POTENTIAL PRIVILEGE RISK");
             output.AppendLine();
@@ -507,19 +469,7 @@ public static class RiskAnalyzer
         output.AppendLine(
             "Note : Unauthorized privilege escalation is not confirmed.");
 
-        // 개별 CustomAction 분석 수행 상태 출력
-        output.AppendLine();
-        output.AppendLine("========== ACTION ANALYSIS STATUS ==========");
-
-        output.AppendLine(
-            $"Analysis Status : {result.AnalysisStatus}");
-
-        output.AppendLine(
-            $"Reason          : {result.AnalysisStatusReason}");
-
-        output.AppendLine(
-            $"Risk Status     : {result.Risk}");
-
+        // 분석 완료와 보안 안전성 확인은 서로 구분
         output.AppendLine(
             "Note: Analysis completion does not confirm security.");
 
@@ -580,13 +530,6 @@ public static class RiskAnalyzer
     private static FileSystemRights MapGenericRights(
         FileSystemRights originalRights)
     {
-        const uint GenericRead = 0x80000000;
-        const uint GenericWrite = 0x40000000;
-        const uint GenericExecute = 0x20000000;
-        const uint GenericAll = 0x10000000;
-
-        const uint GenericMask = 0xF0000000;
-
         uint rawRights =
             unchecked((uint)(int)originalRights);
 
@@ -638,16 +581,6 @@ public static class RiskAnalyzer
 
             bool denyFound = false;
             bool genericFound = false;
-
-            // Windows Generic 권한 비트 정의
-            const uint GenericAll = 0x10000000;
-            const uint GenericExecute = 0x20000000;
-            const uint GenericWrite = 0x40000000;
-            const uint GenericRead = 0x80000000;
-
-            const uint GenericMask =
-                GenericAll | GenericExecute |
-                GenericWrite | GenericRead;
 
             foreach (FileSystemAccessRule rule in rules)
             {

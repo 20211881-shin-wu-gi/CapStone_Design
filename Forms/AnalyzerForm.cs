@@ -66,9 +66,6 @@ public class AnalyzerForm : Form
         IntPtr record, uint field, StringBuilder value, ref uint size);
 
     [DllImport("msi.dll")]
-    private static extern int MsiRecordGetInteger(IntPtr record, uint field);
-
-    [DllImport("msi.dll")]
     private static extern uint MsiCloseHandle(IntPtr handle);
 
     public AnalyzerForm()
@@ -438,39 +435,6 @@ public class AnalyzerForm : Form
         }
     }
 
-    private void ShowSysmonEvents()
-    {
-        try
-        {
-            var events = SysmonAnalyzer.GetRecentEvents(200);
-            var output = new StringBuilder();
-
-            output.AppendLine("========== SYSMON PROCESS EVENTS ==========");
-            output.AppendLine($"Matched Events: {events.Count}");
-            output.AppendLine();
-
-            foreach (var item in events)
-            {
-                output.AppendLine($"Time    : {item.Timestamp:yyyy-MM-dd HH:mm:ss}");
-                output.AppendLine($"Image   : {item.Image}");
-                output.AppendLine($"User    : {item.User}");
-                output.AppendLine($"Command : {item.CommandLine}");
-                output.AppendLine($"Parent  : {item.ParentImage}");
-                output.AppendLine($"GUID    : {item.ProcessGuid}");
-                output.AppendLine(new string('-', 65));
-            }
-
-            if (events.Count == 0)
-                output.AppendLine("No matching events found in the latest 200 Sysmon process events.");
-
-            resultBox.Text = output.ToString();
-        }
-        catch (Exception ex)
-        {
-            resultBox.Text =
-                "Sysmon 이벤트 조회 실패:\r\n" + ex.Message;
-        }
-    }
     private Panel MakePanel(int x, int y, int width, int height)
     {
         var panel = new Panel
@@ -587,7 +551,8 @@ public class AnalyzerForm : Form
 
                 string correlationStatus = "NOT ATTEMPTED";
 
-                int count = 0;
+                // 첫 번째 CustomAction의 GUI 표시 여부
+                bool isFirstAction = true;
 
                 if (hasCustomActionTable)
                 {
@@ -621,7 +586,7 @@ public class AnalyzerForm : Form
                         bool elevatedCandidate =
                             classification.IsElevatedCandidate;
 
-                        if (count == 0)
+                        if (isFirstAction)
                         {
                             actionNameValue.Text = action;
 
@@ -793,7 +758,7 @@ public class AnalyzerForm : Form
                             if (supportedPath)
                             {
                                 AnalysisResult analysis =
-                                    StructuredRiskAnalyzer.Analyze(
+                                    RiskAnalyzer.AnalyzeStructured(
                                         dialog.FileName,
                                         product,
                                         version,
@@ -804,23 +769,14 @@ public class AnalyzerForm : Form
                                 // 개별 위험 분석 결과 저장
                                 analysisResults.Add(analysis);
 
-                                output.AppendLine(
-                                    $"Analysis Status: {analysis.AnalysisStatus}");
-
-                                output.AppendLine(
-                                    $"Analysis Reason: {analysis.AnalysisStatusReason}");
-
+                                // 개별 CustomAction의 위험 분석 결과 출력
                                 output.AppendLine();
                                 output.AppendLine(
                                     "========== STRUCTURED ANALYSIS RESULT ==========");
 
-                                output.AppendLine($"Action Name          : {analysis.ActionName}");
-                                output.AppendLine($"Original Action Type : {analysis.ActionType}");
-                                output.AppendLine($"Base Action Type     : {analysis.BaseActionType}");
-                                output.AppendLine($"Execution Type       : {analysis.ActionKind}");
-                                output.AppendLine($"Description          : {analysis.ActionDescription}");
-                                output.AppendLine($"Deferred             : {analysis.IsDeferred}");
-                                output.AppendLine($"NoImpersonate        : {analysis.NoImpersonate}");
+                                output.AppendLine($"Analysis Status      : {analysis.AnalysisStatus}");
+                                output.AppendLine($"Analysis Reason      : {analysis.AnalysisStatusReason}");
+
                                 output.AppendLine(
                                     $"Path Analysis        : {(analysis.PathAnalysisSupported ? "SUPPORTED" : "NOT SUPPORTED")}");
 
@@ -838,7 +794,7 @@ public class AnalyzerForm : Form
                                 output.AppendLine($"ACL Status           : {analysis.Acl}");
                                 output.AppendLine($"ACL Based Risk       : {analysis.AclBasedRisk}");
                                 output.AppendLine($"Final Risk           : {analysis.Risk}");
-                                output.AppendLine($"ACL Verification     : {analysis.Verification}");
+                                output.AppendLine($"Action Verification  : {analysis.Verification}");
 
                                 output.AppendLine();
                                 output.AppendLine(analysis.Evidence);
@@ -964,7 +920,8 @@ public class AnalyzerForm : Form
                         }
 
                         output.AppendLine(new string('-', 65));
-                        count++;
+                        // 첫 번째 CustomAction 표시 완료
+                        isFirstAction = false;
                     }
 
                 }
@@ -1133,7 +1090,6 @@ public class AnalyzerForm : Form
                 output.AppendLine();
                 output.AppendLine(analysisSummary.ToDisplayText());
 
-                output.AppendLine($"Total CustomActions: {count}");
                 // GUI와 상세 로그의 최종 검증 상태 일치
                 output.AppendLine(
                     $"Verification: {verificationValue.Text}");
@@ -1161,20 +1117,11 @@ public class AnalyzerForm : Form
                 summary.AppendLine(
                     $"Manufacturer  : {manufacturer}");
 
-                summary.AppendLine(
-                    $"CustomActions : {count}");
-
                 // 보고서에 실제 분석 수행 통계 반영
                 summary.AppendLine();
                 summary.AppendLine(analysisSummary.ToDisplayText());
 
                 summary.AppendLine();
-                summary.AppendLine(
-                    $"Risk Status   : {riskValue.Text}");
-
-                summary.AppendLine(
-                    $"Writable      : {writableValue.Text}");
-
                 summary.AppendLine(
                     $"Verification  : {verificationValue.Text}");
 
@@ -1221,45 +1168,6 @@ public class AnalyzerForm : Form
     private static extern int MsiDatabaseIsTablePersistent(
         IntPtr database,
         string tableName);
-    private static string GetActionCondition(IntPtr database, string action)
-    {
-        string query =
-            $"SELECT `Condition` FROM `InstallExecuteSequence` WHERE `Action`='{action.Replace("'", "''")}'";
-
-        uint status = MsiDatabaseOpenView(database, query, out IntPtr view);
-
-        if (status != 0)
-            return "(not found)";
-
-        try
-        {
-            status = MsiViewExecute(view, IntPtr.Zero);
-
-            if (status != 0)
-                return "(query failed)";
-
-            status = MsiViewFetch(view, out IntPtr record);
-
-            if (status == 259)
-                return "(not found)";
-
-            if (status != 0)
-                return "(fetch failed)";
-
-            try
-            {
-                return ReadString(record, 1);
-            }
-            finally
-            {
-                MsiCloseHandle(record);
-            }
-        }
-        finally
-        {
-            MsiCloseHandle(view);
-        }
-    }
 
     private static string GetProperty(IntPtr database, string property)
     {
