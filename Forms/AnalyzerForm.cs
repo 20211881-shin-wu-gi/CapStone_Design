@@ -642,6 +642,7 @@ public class AnalyzerForm : Form
                         output.AppendLine($"Target Description: {classification.TargetDescription}");
                         output.AppendLine($"Condition: {item.Condition}");
 
+                        
                         output.AppendLine();
                         output.AppendLine("[EXECUTION SEQUENCE ANALYSIS]");
 
@@ -658,6 +659,28 @@ public class AnalyzerForm : Form
                                 output.AppendLine(
                                     $"Sequence       : {sequence.Sequence}");
 
+                                // 실행 조건 분석 수행
+                                CustomActionConditionResult conditionResult =
+                                    CustomActionConditionAnalyzer.Analyze(
+                                        sequence.Condition);
+
+                                output.AppendLine();
+                                output.AppendLine("[CONDITION ANALYSIS]");
+
+                                output.AppendLine(
+                                    $"Condition Kind : {conditionResult.Kind}");
+
+                                output.AppendLine(
+                                    $"Description    : {conditionResult.Description}");
+
+                                output.AppendLine(
+                                    $"Runtime Evaluation Required : " +
+                                    $"{conditionResult.RequiresRuntimeEvaluation}");
+
+                                // 조건 분석의 한계 명시
+                                output.AppendLine(
+                                    "Note: Static condition analysis does not confirm actual execution.");
+
                                 output.AppendLine(new string('-', 40));
                             }
                         }
@@ -665,6 +688,9 @@ public class AnalyzerForm : Form
                         {
                             output.AppendLine(
                                 "Sequence Information: NOT FOUND");
+
+                            output.AppendLine(
+                                "Condition Analysis: UNKNOWN");
                         }
 
                         output.AppendLine($"Deferred: {classification.IsDeferred}");
