@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.IO;
 using System.Runtime.InteropServices;
@@ -507,6 +507,9 @@ public class AnalyzerForm : Form
                 output.AppendLine($"Product: {product} ({version})");
                 output.AppendLine();
 
+                // Directory 분석 결과를 Component 분석에서도 재사용
+                List<MsiDirectoryInfo>? directories = null;
+
                 // MSI Directory 테이블 분석
                 output.AppendLine(
                     "========== MSI DIRECTORY ANALYSIS ==========");
@@ -522,11 +525,14 @@ public class AnalyzerForm : Form
                     {
                         output.AppendLine("Table Status: NOT PRESENT");
                         output.AppendLine("Total Directories: 0");
+
+                        // 테이블 미존재와 분석 오류를 구분
+                        directories = new List<MsiDirectoryInfo>();
                     }
                     else
                     {
                         // Directory 테이블의 전체 레코드 수집
-                        List<MsiDirectoryInfo> directories =
+                        directories =
                             MsiDirectoryAnalyzer.Read(database);
 
                         output.AppendLine(
@@ -631,6 +637,9 @@ public class AnalyzerForm : Form
                 }
                 catch (Exception ex)
                 {
+                    // 불완전한 Directory 분석 결과 사용 방지
+                    directories = null;
+
                     // Directory 분석 실패와 기존 CustomAction 분석을 구분
                     output.AppendLine("Table Status: ERROR");
                     output.AppendLine($"Reason: {ex.Message}");
@@ -646,6 +655,94 @@ public class AnalyzerForm : Form
                 output.AppendLine(
                     "Note: Directory table entries do not confirm " +
                     "actual runtime installation paths.");
+
+                output.AppendLine();
+
+                // MSI Component 테이블 분석
+                output.AppendLine(
+                    "========== MSI COMPONENT ANALYSIS ==========");
+
+                try
+                {
+                    bool hasComponentTable =
+                        MsiDatabaseReader.TableExists(
+                            database, "Component");
+
+                    if (!hasComponentTable)
+                    {
+                        output.AppendLine("Table Status: NOT PRESENT");
+                        output.AppendLine("Total Components: 0");
+                    }
+                    else
+                    {
+                        // 기존 Directory 분석 결과를 전달하여 중복 조회 방지
+                        List<MsiComponentInfo> components =
+                            MsiComponentAnalyzer.Read(
+                                database,
+                                directories);
+
+                        output.AppendLine(
+                            components.Count > 0
+                                ? "Table Status: PRESENT"
+                                : "Table Status: EMPTY");
+
+                        output.AppendLine(
+                            $"Total Components: {components.Count}");
+
+                        output.AppendLine();
+
+                        // 개별 Component 분석 결과 출력
+                        foreach (MsiComponentInfo component in components)
+                        {
+                            MsiComponentResultFormatter.Append(
+                                output,
+                                component);
+                        }
+
+                        // Directory 분석 오류에 따른 제한 사항 기록
+                        if (components.Count > 0 && directories == null)
+                        {
+                            reportLimitations +=
+                                "- Directory 분석 오류로 Component 참조 및 경로 분석을 완료하지 못했습니다." +
+                                Environment.NewLine;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // Component 분석 오류가 기존 위험 분석에 영향을 주지 않도록 처리
+                    output.AppendLine("Table Status: ERROR");
+                    output.AppendLine($"Reason: {ex.Message}");
+
+                    output.AppendLine(
+                        "Note: Component analysis is incomplete.");
+
+                    output.AppendLine(
+                        "Note: CustomAction analysis will continue.");
+
+                    reportLimitations +=
+                        "- Component 분석 오류: " +
+                        ex.Message +
+                        Environment.NewLine;
+                }
+
+                // 정적 Component 분석의 한계 명시
+                output.AppendLine(
+                    "Note: Component analysis does not confirm " +
+                    "actual installation or runtime paths.");
+
+                output.AppendLine(
+                    "Note: KeyPath classification does not confirm " +
+                    "the existence of referenced resources.");
+
+                output.AppendLine(
+                    "Note: Component attributes do not independently " +
+                    "confirm security vulnerabilities.");
+
+                reportLimitations +=
+                    "- Component 분석은 정적 테이블 분석이며 실제 설치 여부, " +
+                    "실행 시점 경로 및 KeyPath 참조 대상의 존재를 보장하지 않습니다." +
+                    Environment.NewLine;
 
                 output.AppendLine();
 
@@ -1338,4 +1435,3 @@ public class AnalyzerForm : Form
             database, property) ?? "(not found)";
     }
 }
-
