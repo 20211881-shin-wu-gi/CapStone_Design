@@ -600,9 +600,19 @@ public class AnalyzerForm : Form
                         CustomActionClassification classification =
                             CustomActionClassifier.Classify(item);
 
+                        // 잘못된 실행 모드 조합은 별도 검토 대상으로 처리
+                        if (!classification.IsExecutionModeValid)
+                        {
+                            output.AppendLine(
+                                "Execution Mode Assessment: REVIEW REQUIRED");
+
+                            output.AppendLine(
+                                "Reason: Invalid execution mode flag combination.");
+                        }
+
+                        // 실행 모드 분석 결과를 이용한 고권한 실행 후보 판정
                         bool elevatedCandidate =
-                            classification.IsDeferred &&
-                            classification.NoImpersonate;
+                            classification.IsElevatedCandidate;
 
                         if (count == 0)
                         {
@@ -693,7 +703,27 @@ public class AnalyzerForm : Form
                                 "Condition Analysis: UNKNOWN");
                         }
 
-                        output.AppendLine($"Deferred: {classification.IsDeferred}");
+                        output.AppendLine();
+                        output.AppendLine("[EXECUTION MODE ANALYSIS]");
+
+                        output.AppendLine(
+                            $"Execution Mode : {classification.ExecutionMode}");
+
+                        output.AppendLine(
+                            $"Description    : {classification.ExecutionModeDescription}");
+
+                        output.AppendLine(
+                            $"InScript       : {classification.IsInScript}");
+
+                        output.AppendLine(
+                            $"Deferred       : " +
+                            $"{classification.ExecutionMode == CustomActionExecutionMode.Deferred}");
+
+                        output.AppendLine(
+                            $"Mode Valid     : {classification.IsExecutionModeValid}");
+
+                        output.AppendLine(
+                            "Note: Execution mode classification does not confirm actual execution.");
                         output.AppendLine($"NoImpersonate: {classification.NoImpersonate}");
                         output.AppendLine($"64-bit Script: {classification.Is64BitScript}");
                         output.AppendLine($"Elevated Candidate: {elevatedCandidate}");

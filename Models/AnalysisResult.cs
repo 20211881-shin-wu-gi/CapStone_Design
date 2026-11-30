@@ -45,6 +45,21 @@ public sealed class AnalysisResult
     public bool IsDeferred { get; set; }
     public bool NoImpersonate { get; set; }
 
+    // 설치 스크립트 실행 여부
+    public bool IsInScript { get; set; }
+
+    // CustomAction 실행 모드
+    public CustomActionExecutionMode ExecutionMode { get; set; }
+
+    // 실행 모드 설명
+    public string ExecutionModeDescription { get; set; } = "";
+
+    // 실행 모드 플래그 조합 유효성
+    public bool IsExecutionModeValid { get; set; }
+
+    // 고권한 실행 후보 여부
+    public bool IsElevatedCandidate { get; set; }
+
     // 위험 분석 결과
     public RiskStatus Risk { get; set; }
         = RiskStatus.Unknown;

@@ -16,6 +16,16 @@ public enum CustomActionKind
     Unknown
 }
 
+// CustomAction 실행 모드
+public enum CustomActionExecutionMode
+{
+    Immediate,
+    Deferred,
+    Rollback,
+    Commit,
+    Invalid
+}
+
 // CustomAction 분류 결과
 public sealed class CustomActionClassification
 {
@@ -31,19 +41,35 @@ public sealed class CustomActionClassification
 
     public string TargetDescription { get; set; } = "";
 
+    // 설치 스크립트 실행 플래그
+    public bool IsInScript { get; set; }
+
+    // 기존 분석 코드와의 호환성을 위해 유지
     public bool IsDeferred { get; set; }
 
     public bool NoImpersonate { get; set; }
 
     public bool Is64BitScript { get; set; }
+
+    // 세분화된 실행 모드
+    public CustomActionExecutionMode ExecutionMode { get; set; }
+
+    public string ExecutionModeDescription { get; set; } = "";
+
+    // 실행 모드 플래그 조합의 유효성
+    public bool IsExecutionModeValid { get; set; }
+
+    // 고권한 실행 후보 여부
+    public bool IsElevatedCandidate { get; set; }
 }
 
 // MSI CustomAction 유형 분류기
 public static class CustomActionClassifier
 {
-    // 기본 유형과 선택적 실행 플래그를 구분하기 위한 마스크
     private const int BaseTypeMask = 0x003F;
 
+    private const int RollbackFlag = 0x0100;
+    private const int CommitFlag = 0x0200;
     private const int InScriptFlag = 0x0400;
     private const int NoImpersonateFlag = 0x0800;
     private const int Script64BitFlag = 0x10000;
@@ -56,18 +82,38 @@ public static class CustomActionClassifier
 
         int baseType = action.Type & BaseTypeMask;
 
+        bool isInScript =
+            (action.Type & InScriptFlag) != 0;
+
+        bool noImpersonate =
+            (action.Type & NoImpersonateFlag) != 0;
+
         var result = new CustomActionClassification
         {
             OriginalType = action.Type,
             BaseType = baseType,
-            IsDeferred =
-                (action.Type & InScriptFlag) != 0,
-            NoImpersonate =
-                (action.Type & NoImpersonateFlag) != 0,
+
+            IsInScript = isInScript,
+
+            // 기존 코드의 판정 방식 유지
+            IsDeferred = isInScript,
+
+            NoImpersonate = noImpersonate,
+
             Is64BitScript =
                 (action.Type & Script64BitFlag) != 0
         };
 
+        // 실행 모드 분석
+        AnalyzeExecutionMode(result);
+
+        // 고권한 실행 후보 판정
+        result.IsElevatedCandidate =
+            result.IsInScript &&
+            result.NoImpersonate &&
+            result.IsExecutionModeValid;
+
+        // 기본 CustomAction 유형 분류
         switch (baseType)
         {
             case 1:
@@ -197,6 +243,76 @@ public static class CustomActionClassifier
         }
 
         return result;
+    }
+
+    // CustomAction 실행 모드 분석
+    private static void AnalyzeExecutionMode(
+        CustomActionClassification result)
+    {
+        result.IsExecutionModeValid = true;
+
+        // 설치 스크립트 실행 플래그가 없는 경우
+        if (!result.IsInScript)
+        {
+            result.ExecutionMode =
+                CustomActionExecutionMode.Immediate;
+
+            result.ExecutionModeDescription =
+                "설치 시퀀스 처리 중 즉시 실행되는 방식입니다.";
+
+            return;
+        }
+
+        bool rollback =
+            (result.OriginalType & RollbackFlag) != 0;
+
+        bool commit =
+            (result.OriginalType & CommitFlag) != 0;
+
+        // Rollback과 Commit이 동시에 설정된 경우
+        if (rollback && commit)
+        {
+            result.ExecutionMode =
+                CustomActionExecutionMode.Invalid;
+
+            result.ExecutionModeDescription =
+                "Rollback과 Commit 플래그가 동시에 설정되어 있습니다.";
+
+            result.IsExecutionModeValid = false;
+
+            return;
+        }
+
+        // 롤백 실행 모드
+        if (rollback)
+        {
+            result.ExecutionMode =
+                CustomActionExecutionMode.Rollback;
+
+            result.ExecutionModeDescription =
+                "설치 롤백 과정에서 실행되는 방식입니다.";
+
+            return;
+        }
+
+        // 커밋 실행 모드
+        if (commit)
+        {
+            result.ExecutionMode =
+                CustomActionExecutionMode.Commit;
+
+            result.ExecutionModeDescription =
+                "설치 스크립트가 성공적으로 처리된 후 실행되는 방식입니다.";
+
+            return;
+        }
+
+        // 일반 지연 실행 모드
+        result.ExecutionMode =
+            CustomActionExecutionMode.Deferred;
+
+        result.ExecutionModeDescription =
+            "설치 스크립트 처리 과정에서 지연 실행되는 방식입니다.";
     }
 
     // 분류 결과 설정

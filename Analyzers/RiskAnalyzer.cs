@@ -64,6 +64,13 @@ public static class RiskAnalyzer
             IsDeferred = classification.IsDeferred,
             NoImpersonate = classification.NoImpersonate,
 
+            // 실행 모드 분석 결과 저장
+            IsInScript = classification.IsInScript,
+            ExecutionMode = classification.ExecutionMode,
+            ExecutionModeDescription = classification.ExecutionModeDescription,
+            IsExecutionModeValid = classification.IsExecutionModeValid,
+            IsElevatedCandidate = classification.IsElevatedCandidate,
+
             Risk = RiskStatus.Unknown,
             Acl = AclStatus.Unknown,
             Verification = VerificationStatus.NotVerified,
@@ -421,14 +428,6 @@ public static class RiskAnalyzer
 
         output.AppendLine(
             "Note : Unauthorized privilege escalation is not confirmed.");
-
-
-        // ACL 분석 최종 반환값 확인
-        output.AppendLine();
-        output.AppendLine("========== FINAL RESULT DEBUG ==========");
-        output.AppendLine($"ACL Result : {result.Acl}");
-        output.AppendLine($"Risk Result : {result.Risk}");
-        output.AppendLine($"ACL Based Risk : {result.AclBasedRisk}");
 
         result.Evidence = output.ToString();
         return result;
