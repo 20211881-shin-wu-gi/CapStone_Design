@@ -100,6 +100,36 @@ public static class RiskAnalyzer
         output.AppendLine("========== ACL & RISK ANALYSIS ==========");
         output.AppendLine($"CustomAction : {actionName}");
 
+        // 잘못된 실행 모드 조합 처리
+        if (!result.IsExecutionModeValid)
+        {
+            result.AnalysisStatus = ActionAnalysisStatus.Invalid;
+
+            result.AnalysisStatusReason =
+                "잘못된 CustomAction 실행 모드 조합입니다.";
+
+            result.Risk = RiskStatus.ReviewRequired;
+
+            output.AppendLine(result.AnalysisStatusReason);
+
+            result.Evidence = output.ToString();
+            return result;
+        }
+
+        // 현재 위험 분석 규칙의 적용 대상 확인
+        if (!result.IsElevatedCandidate)
+        {
+            result.AnalysisStatus = ActionAnalysisStatus.NotApplicable;
+
+            result.AnalysisStatusReason =
+                "현재 고권한 실행 후보 분석 규칙의 적용 대상이 아닙니다.";
+
+            output.AppendLine(result.AnalysisStatusReason);
+
+            result.Evidence = output.ToString();
+            return result;
+        }
+
         var match = Regex.Match(
             target,
             @"(?:^|\s)-File\s+(?:""([^""]+)""|'([^']+)'|(\S+))",
@@ -108,6 +138,12 @@ public static class RiskAnalyzer
         if (!match.Success)
         {
             result.PathAnalysisSupported = false;
+
+            // 지원하지 않는 경로 분석 유형
+            result.AnalysisStatus = ActionAnalysisStatus.Unsupported;
+
+            result.AnalysisStatusReason =
+                "현재 분석 엔진에서 지원하지 않는 경로 형식입니다.";
 
             result.AnalysisLimitation =
                 "현재 ACL 경로 분석은 PowerShell -File 대상만 지원합니다.";
@@ -134,6 +170,12 @@ public static class RiskAnalyzer
             !File.Exists(scriptPath))
         {
             result.PathAnalysisSupported = false;
+
+            // 대상 파일 경로 확인 실패
+            result.AnalysisStatus = ActionAnalysisStatus.Unresolved;
+
+            result.AnalysisStatusReason =
+                "대상 파일의 실제 경로 또는 존재 여부를 확인하지 못했습니다.";
 
             result.AnalysisLimitation =
                 "대상 스크립트 경로가 없거나 실제 파일을 확인할 수 없습니다.";
@@ -192,6 +234,22 @@ public static class RiskAnalyzer
             fileAcl == AclCheck.Unknown ||
             directParentAcl == AclCheck.Unknown ||
             ancestorAcl == AclCheck.Unknown;
+
+        // ACL 분석 수행 상태 저장
+        if (unknown)
+        {
+            result.AnalysisStatus = ActionAnalysisStatus.Failed;
+
+            result.AnalysisStatusReason =
+                "일부 파일 또는 디렉터리의 ACL 판정을 완료하지 못했습니다.";
+        }
+        else
+        {
+            result.AnalysisStatus = ActionAnalysisStatus.Analyzed;
+
+            result.AnalysisStatusReason =
+                "현재 지원하는 파일 및 디렉터리 ACL 분석을 완료했습니다.";
+        }
 
         
         // 대상 파일 ACL 상태와 전체 경로 위험 상태를 분리
@@ -448,6 +506,22 @@ public static class RiskAnalyzer
 
         output.AppendLine(
             "Note : Unauthorized privilege escalation is not confirmed.");
+
+        // 개별 CustomAction 분석 수행 상태 출력
+        output.AppendLine();
+        output.AppendLine("========== ACTION ANALYSIS STATUS ==========");
+
+        output.AppendLine(
+            $"Analysis Status : {result.AnalysisStatus}");
+
+        output.AppendLine(
+            $"Reason          : {result.AnalysisStatusReason}");
+
+        output.AppendLine(
+            $"Risk Status     : {result.Risk}");
+
+        output.AppendLine(
+            "Note: Analysis completion does not confirm security.");
 
         result.Evidence = output.ToString();
         return result;

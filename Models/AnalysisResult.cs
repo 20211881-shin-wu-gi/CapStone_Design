@@ -1,5 +1,17 @@
 ﻿namespace MSIRiskAnalyzer;
 
+// 개별 CustomAction의 분석 수행 상태
+public enum ActionAnalysisStatus
+{
+    NotAnalyzed,
+    Analyzed,
+    NotApplicable,
+    Unsupported,
+    Unresolved,
+    Invalid,
+    Failed
+}
+
 public enum RiskStatus
 {
     Unknown,
@@ -81,6 +93,11 @@ public sealed class AnalysisResult
     public string AccessAssessment { get; set; } = "";
 
     // 분석 범위 및 한계
+    public ActionAnalysisStatus AnalysisStatus { get; set; }
+        = ActionAnalysisStatus.NotAnalyzed;
+
+    public string AnalysisStatusReason { get; set; } = "";
+
     public bool PathAnalysisSupported { get; set; }
 
     public string AnalysisLimitation { get; set; } = "";

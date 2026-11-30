@@ -576,10 +576,11 @@ public class AnalyzerForm : Form
                 output.AppendLine(
                     $"CustomAction table status: {tableStatus}");
 
-                bool potentialFound = false;
+                // 개별 CustomAction 분석 결과 저장
+                var analysisResults = new List<AnalysisResult>();
+
                 bool canaryVerified = false;
                 CanaryVerificationResult? canaryEvidence = null;
-                bool writableFound = false;
                 int count = 0;
 
                 if (hasCustomActionTable)
@@ -628,9 +629,7 @@ public class AnalyzerForm : Form
                                 classification.Kind.ToString();
 
                             executionValue.Text =
-                                classification.IsDeferred
-                                    ? "Deferred"
-                                    : "Immediate";
+                                classification.ExecutionMode.ToString();
 
                             impersonationValue.Text =
                                 classification.NoImpersonate
@@ -728,14 +727,53 @@ public class AnalyzerForm : Form
                         output.AppendLine($"64-bit Script: {classification.Is64BitScript}");
                         output.AppendLine($"Elevated Candidate: {elevatedCandidate}");
 
-                        // 고권한 실행 후보가 아닌 경우 ACL 위험 분석 생략
-                        if (!elevatedCandidate)
+                        
+                        if (!classification.IsExecutionModeValid)
                         {
-                            output.AppendLine();
-                            output.AppendLine("Risk Analysis: NOT REQUIRED BY CURRENT RULES");
-                            output.AppendLine(
-                                "Reason: Deferred + NoImpersonate 조건이 확인되지 않았습니다.");
+                            // 잘못된 실행 모드 조합 저장
+                            var analysis = new AnalysisResult
+                            {
+                                ActionName = action,
+                                ActionType = type,
+                                ActionKind = classification.Kind,
+                                ExecutionMode = classification.ExecutionMode,
+                                IsExecutionModeValid = false,
+                                AnalysisStatus = ActionAnalysisStatus.Invalid,
+                                AnalysisStatusReason =
+                                    "잘못된 실행 모드 플래그 조합입니다.",
+                                Risk = RiskStatus.ReviewRequired
+                            };
+
+                            analysisResults.Add(analysis);
+
+                            output.AppendLine("Analysis Status: Invalid");
+                            output.AppendLine($"Reason: {analysis.AnalysisStatusReason}");
+
+                            reportLimitations +=
+                                $"- {action}: {analysis.AnalysisStatusReason}" +
+                                Environment.NewLine;
                         }
+                        else if (!elevatedCandidate)
+                        {
+                            // 현재 위험 분석 규칙의 적용 대상이 아닌 경우
+                            var analysis = new AnalysisResult
+                            {
+                                ActionName = action,
+                                ActionType = type,
+                                ActionKind = classification.Kind,
+                                ExecutionMode = classification.ExecutionMode,
+                                IsExecutionModeValid = true,
+                                AnalysisStatus = ActionAnalysisStatus.NotApplicable,
+                                AnalysisStatusReason =
+                                    "현재 고권한 실행 후보 분석 규칙의 적용 대상이 아닙니다."
+                            };
+
+                            analysisResults.Add(analysis);
+
+                            output.AppendLine("Analysis Status: NotApplicable");
+                            output.AppendLine($"Reason: {analysis.AnalysisStatusReason}");
+                        }
+
                         // 고권한 실행 후보인 경우 기존 분석 엔진 실행
                         else
                         {
@@ -756,6 +794,15 @@ public class AnalyzerForm : Form
                                         action,
                                         type,
                                         target);
+
+                                // 개별 위험 분석 결과 저장
+                                analysisResults.Add(analysis);
+
+                                output.AppendLine(
+                                    $"Analysis Status: {analysis.AnalysisStatus}");
+
+                                output.AppendLine(
+                                    $"Analysis Reason: {analysis.AnalysisStatusReason}");
 
                                 output.AppendLine();
                                 output.AppendLine(
@@ -789,13 +836,6 @@ public class AnalyzerForm : Form
 
                                 output.AppendLine();
                                 output.AppendLine(analysis.Evidence);
-
-                                // 위험 결과 집계
-                                if (analysis.Risk == RiskStatus.Potential)
-                                    potentialFound = true;
-
-                                if (analysis.Acl == AclStatus.Detected)
-                                    writableFound = true;
 
                                 // 기존 Canary 검증 유지
                                 if (analysis.Risk == RiskStatus.Potential ||
@@ -858,6 +898,29 @@ public class AnalyzerForm : Form
                                             "현재 분석 엔진에서 해당 CustomAction의 ACL 경로 분석을 지원하지 않습니다."
                                     };
 
+                                // 미지원 CustomAction 분석 결과 저장
+                                var analysis = new AnalysisResult
+                                {
+                                    ActionName = action,
+                                    ActionType = type,
+                                    ActionKind = classification.Kind,
+                                    ExecutionMode = classification.ExecutionMode,
+                                    IsExecutionModeValid = classification.IsExecutionModeValid,
+                                    IsElevatedCandidate = elevatedCandidate,
+
+                                    AnalysisStatus = ActionAnalysisStatus.Unsupported,
+                                    AnalysisStatusReason = limitation,
+                                    AnalysisLimitation = limitation,
+
+                                    PathAnalysisSupported = false,
+                                    Risk = RiskStatus.ReviewRequired,
+                                    Acl = AclStatus.Unknown
+                                };
+
+                                analysisResults.Add(analysis);
+
+                                output.AppendLine("Analysis Status: Unsupported");
+
                                 output.AppendLine();
                                 output.AppendLine(
                                     "========== ANALYSIS LIMITATION ==========");
@@ -889,25 +952,27 @@ public class AnalyzerForm : Form
 
                     output.AppendLine();
                 }
+     
+                // 전체 CustomAction 분석 결과 집계
+                AnalysisSummary analysisSummary =
+                    AnalysisSummary.Create(analysisResults);
 
+                // 집계 결과를 기반으로 종합 위험 등급 표시
+                riskValue.Text = analysisSummary.OverallRisk;
 
-                riskValue.Text = potentialFound
-                    ? "POTENTIAL"
-                    : count == 0
-                        ? "NOT DETECTED"
-                        : "REVIEW REQUIRED";
+                riskValue.ForeColor =
+                    analysisSummary.OverallRisk == "NOT DETECTED"
+                        ? TextMuted
+                        : Warning;
 
-                riskValue.ForeColor = potentialFound
-                    ? Warning
-                    : TextMuted;
+                // 전체 ACL 분석 결과 표시
+                writableValue.Text = analysisSummary.OverallAcl;
 
-                writableValue.Text = writableFound
-                    ? "DETECTED"
-                    : "NOT CONFIRMED";
-
-                writableValue.ForeColor = writableFound
-                    ? Warning
-                    : TextMuted;
+                writableValue.ForeColor =
+                    analysisSummary.OverallAcl == "DETECTED" ||
+                    analysisSummary.OverallAcl == "UNKNOWN"
+                        ? Warning
+                        : TextMuted;
 
                 verificationValue.Text = canaryVerified
                     ? "HISTORICAL VERIFIED"
@@ -917,17 +982,33 @@ public class AnalyzerForm : Form
                     ? Color.FromArgb(248, 113, 113)
                     : TextMuted;
 
-                reasonValue.Text = potentialFound
-                    ? "현재 위험 조건 탐지: 고권한 CustomAction이 일반 사용자 쓰기 가능 스크립트 경로를 참조합니다."
-                      + (canaryVerified
-                          ? " 과거 실험에서 SYSTEM 실행도 확인되었습니다."
-                          : " 실제 실행 여부는 별도 검증이 필요합니다.")
-                    : canaryVerified
-                    ? "현재 ACL 검사에서 일반 사용자 쓰기 권한이 확인되지 않았습니다. 과거 관리자 승인 설치에서 SYSTEM 실행 이력은 존재합니다."
-                    : count == 0
-                        ? "분석 대상 MSI에서 CustomAction이 발견되지 않았습니다. 현재 검사 범위에서 해당 위험 조건이 탐지되지 않았습니다."
-                        : "현재 분석 규칙으로 잠재 위험을 확정하지 못했습니다. 추가 검토가 필요합니다.";
+                
+                // 종합 분석 결과에 따른 위험 설명 생성
+                reasonValue.Text = analysisSummary.OverallRisk switch
+                {
+                    "POTENTIAL" =>
+                        "현재 분석 규칙에서 잠재적인 위험 조건이 탐지되었습니다.",
 
+                    "REVIEW REQUIRED" =>
+                        "일부 CustomAction에 대한 추가 보안 검토가 필요합니다.",
+
+                    _ =>
+                        "현재 지원하는 분석 규칙에서 위험 조건이 탐지되지 않았습니다."
+                };
+
+                // 분석 미완료 항목 안내
+                if (analysisSummary.IncompleteActions > 0)
+                {
+                    reasonValue.Text +=
+                        $" 분석 미완료 항목: {analysisSummary.IncompleteActions}개.";
+                }
+
+                // 과거 실행 검증 결과는 위험 판정과 별도로 표시
+                if (canaryVerified)
+                {
+                    reasonValue.Text +=
+                        " 과거 관리자 승인 설치에서 SYSTEM 실행 이력이 확인되었습니다.";
+                }
 
                 // 기존 Canary 검증이 성공한 경우에만 추가 증거 연계를 수행
                 if (canaryEvidence != null && canaryEvidence.Verified)
@@ -982,6 +1063,10 @@ public class AnalyzerForm : Form
                     output.AppendLine();
                 }
 
+                // 전체 CustomAction 분석 통계 출력
+                output.AppendLine();
+                output.AppendLine(analysisSummary.ToDisplayText());
+
                 output.AppendLine($"Total CustomActions: {count}");
                 output.AppendLine(
                     canaryVerified
@@ -1011,17 +1096,9 @@ public class AnalyzerForm : Form
                 summary.AppendLine(
                     $"CustomActions : {count}");
 
+                // 보고서에 실제 분석 수행 통계 반영
                 summary.AppendLine();
-                summary.AppendLine("[CustomAction Analysis]");
-
-                summary.AppendLine(
-                    $"Analyzed Actions : {count}");
-
-                summary.AppendLine(
-                    $"Risk Status      : {riskValue.Text}");
-
-                summary.AppendLine(
-                    $"Verification     : {verificationValue.Text}");
+                summary.AppendLine(analysisSummary.ToDisplayText());
 
                 summary.AppendLine();
                 summary.AppendLine(
