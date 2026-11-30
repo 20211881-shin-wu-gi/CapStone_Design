@@ -507,6 +507,91 @@ public class AnalyzerForm : Form
                 output.AppendLine($"Product: {product} ({version})");
                 output.AppendLine();
 
+                // MSI Property 테이블 분석
+                List<MsiPropertyInfo>? properties = null;
+
+                output.AppendLine(
+                    "========== MSI PROPERTY ANALYSIS ==========");
+
+                try
+                {
+                    bool hasPropertyTable =
+                        MsiDatabaseReader.TableExists(
+                            database, "Property");
+
+                    properties =
+                        MsiPropertyAnalyzer.Read(database);
+
+                    string propertyTableStatus =
+                        !hasPropertyTable
+                            ? "NOT PRESENT"
+                            : properties.Count == 0
+                                ? "EMPTY"
+                                : "PRESENT";
+
+                    output.AppendLine(
+                        $"Table Status: {propertyTableStatus}");
+
+                    output.AppendLine(
+                        $"Total Properties: {properties.Count}");
+
+                    foreach (var property in properties)
+                    {
+                        // Property 실제 값은 상세 로그에 출력하지 않음
+                        output.AppendLine(
+                            $"Property: {property.Property}");
+
+                        output.AppendLine(
+                            $"Kind: {property.Kind}");
+
+                        output.AppendLine(
+                            $"Analysis Status: {property.AnalysisStatus}");
+
+                        output.AppendLine(
+                            $"Has Static Value: {property.HasStaticValue}");
+
+                        output.AppendLine(
+                            $"Secure Property: {property.IsListedInSecureCustomProperties}");
+
+                        output.AppendLine(
+                            $"Hidden Property: {property.IsListedInMsiHiddenProperties}");
+
+                        output.AppendLine(
+                            "Property Value: NOT DISPLAYED");
+
+                        output.AppendLine(
+                            "Runtime Value Verified: False");
+
+                        output.AppendLine(
+                            new string('-', 40));
+                    }
+                }
+                catch (Exception ex)
+                {
+                    properties = null;
+
+                    output.AppendLine("Table Status: ERROR");
+
+                    output.AppendLine(
+                        $"Error Type: {ex.GetType().Name}");
+
+                    output.AppendLine(
+                        "Note: CustomAction analysis will continue.");
+
+                    reportLimitations +=
+                        "- Property 테이블 분석을 완료하지 못했습니다." +
+                        Environment.NewLine;
+                }
+
+                output.AppendLine(
+                    "Note: Static Property values may differ from runtime values.");
+
+                output.AppendLine();
+
+                reportLimitations +=
+                    "- Property 분석은 정적 테이블 정보를 기반으로 하며 실제 실행 시점의 값은 별도 검증이 필요합니다." +
+                    Environment.NewLine;
+
                 // Directory 분석 결과를 Component 분석에서도 재사용
                 List<MsiDirectoryInfo>? directories = null;
 
@@ -950,6 +1035,32 @@ public class AnalyzerForm : Form
                         CustomActionClassification classification =
                             CustomActionClassifier.Classify(item);
 
+                        // 신규 통합 경로 분석 결과
+                        CustomActionTargetInfo? pathTarget = null;
+
+                        try
+                        {
+                            pathTarget =
+                                CustomActionPathAnalyzer.Analyze(
+                                    item,
+                                    properties,
+                                    directories,
+                                    files,
+                                    components);
+                        }
+                        catch (Exception ex)
+                        {
+                            output.AppendLine(
+                                "CustomAction Path Analysis: ERROR");
+
+                            output.AppendLine(
+                                $"Error Type: {ex.GetType().Name}");
+
+                            reportLimitations +=
+                                $"- {action}: 통합 경로 분석을 완료하지 못했습니다." +
+                                Environment.NewLine;
+                        }
+
                         // 잘못된 실행 모드 조합은 별도 검토 대상으로 처리
                         if (!classification.IsExecutionModeValid)
                         {
@@ -996,12 +1107,68 @@ public class AnalyzerForm : Form
                         output.AppendLine($"Description: {classification.Description}");
                         output.AppendLine($"Source: {source}");
                         output.AppendLine($"Source Description: {classification.SourceDescription}");
-                        output.AppendLine($"Target: {target}");
+                        // 민감 참조가 있거나 분석에 실패한 경우 원본 출력 제한
+                        bool displayOriginalTarget =
+                            pathTarget?.PathAnalysis != null &&
+                            !pathTarget.PathAnalysis.ContainsSensitiveReference &&
+                            !pathTarget.IsFormattedTarget &&
+                            pathTarget.TargetKind != CustomActionTargetKind.InlineScript;
+
+                        output.AppendLine(
+                            $"Target: {(displayOriginalTarget
+                                ? target
+                                : "(not displayed)")}");
                         output.AppendLine($"Target Description: {classification.TargetDescription}");
                         output.AppendLine($"Condition: {item.Condition}");
 
                         
                         output.AppendLine();
+                        // 신규 경로 분석 결과를 상세 로그 및 보고서에 연결
+                        if (pathTarget != null)
+                        {
+                            try
+                            {
+                                CustomActionPathResultFormatter.Append(
+                                    output,
+                                    pathTarget);
+
+                                if (pathTarget.PathAnalysis != null)
+                                {
+                                    foreach (string limitation in
+                                        pathTarget.PathAnalysis.Limitations)
+                                    {
+                                        reportLimitations +=
+                                            $"- {action}: {limitation}" +
+                                            Environment.NewLine;
+                                    }
+                                }
+                            }
+                            catch (Exception ex)
+                            {
+                                output.AppendLine(
+                                    "Path Result Formatting: ERROR");
+
+                                output.AppendLine(
+                                    $"Error Type: {ex.GetType().Name}");
+
+                                reportLimitations +=
+                                    $"- {action}: 경로 분석 결과 출력 실패." +
+                                    Environment.NewLine;
+                            }
+                        }
+                        else
+                        {
+                            output.AppendLine(
+                                "========== CUSTOM ACTION PATH ANALYSIS ==========");
+
+                            output.AppendLine("Status: ERROR");
+
+                            output.AppendLine(
+                                "Note: Existing risk analysis will continue.");
+                        }
+
+                        output.AppendLine();
+
                         output.AppendLine("[EXECUTION SEQUENCE ANALYSIS]");
 
                         if (item.SequenceEntries.Count > 0)
@@ -1132,6 +1299,23 @@ public class AnalyzerForm : Form
                                 target.Contains(
                                     "-File",
                                     StringComparison.OrdinalIgnoreCase);
+
+                            output.AppendLine();
+
+                            output.AppendLine(
+                                "[ACL ANALYSIS LINKAGE]");
+
+                            output.AppendLine(
+                                $"Existing ACL Rule Applicable: {supportedPath}");
+
+                            output.AppendLine(
+                                $"Static Path Status: {pathTarget?.PathAnalysis?.StatusText ?? "NOT ANALYZED"}");
+
+                            output.AppendLine(
+                                "Estimated Path Used As ACL Target: False");
+
+                            output.AppendLine(
+                                "Note: Existing ACL rules remain unchanged.");
 
                             if (supportedPath)
                             {
