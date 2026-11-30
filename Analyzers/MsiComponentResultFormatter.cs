@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 
 namespace MSIRiskAnalyzer;
 
@@ -106,6 +106,19 @@ public static class MsiComponentResultFormatter
         output.AppendLine(
             $"KeyPath Reason: {component.KeyPathAnalysisReason}");
 
+        output.AppendLine(
+            $"KeyPath Reference Status: {component.KeyPathReferenceStatus}");
+
+        output.AppendLine(
+            $"KeyPath Reference Reason: {Display(component.KeyPathReferenceReason)}");
+
+        output.AppendLine(
+            $"Referenced File Key: {Display(component.ReferencedFileKey)}");
+
+        output.AppendLine(
+            $"Referenced File Estimated Path: {Display(component.ReferencedFileEstimatedPath)}");
+
+        // MSI 내부 참조 검증과 실제 파일 존재 여부 구분
         output.AppendLine(
             "Referenced Resource Existence: NOT VERIFIED");
 

@@ -658,10 +658,17 @@ public class AnalyzerForm : Form
 
                 output.AppendLine();
 
-                // MSI Component 테이블 분석
-                output.AppendLine(
-                    "========== MSI COMPONENT ANALYSIS ==========");
+                // MSI Component 및 File 분석 결과 저장
+                List<MsiComponentInfo>? components = null;
+                List<MsiFileInfo>? files = null;
 
+                string componentTableStatus = "NOT ANALYZED";
+                string fileTableStatus = "NOT ANALYZED";
+
+                string componentAnalysisError = "";
+                string fileAnalysisError = "";
+
+                // MSI Component 테이블 분석
                 try
                 {
                     bool hasComponentTable =
@@ -670,37 +677,28 @@ public class AnalyzerForm : Form
 
                     if (!hasComponentTable)
                     {
-                        output.AppendLine("Table Status: NOT PRESENT");
-                        output.AppendLine("Total Components: 0");
+                        components =
+                            new List<MsiComponentInfo>();
+
+                        componentTableStatus =
+                            "NOT PRESENT";
                     }
                     else
                     {
-                        // 기존 Directory 분석 결과를 전달하여 중복 조회 방지
-                        List<MsiComponentInfo> components =
+                        // 기존 Directory 분석 결과 재사용
+                        components =
                             MsiComponentAnalyzer.Read(
                                 database,
                                 directories);
 
-                        output.AppendLine(
+                        componentTableStatus =
                             components.Count > 0
-                                ? "Table Status: PRESENT"
-                                : "Table Status: EMPTY");
+                                ? "PRESENT"
+                                : "EMPTY";
 
-                        output.AppendLine(
-                            $"Total Components: {components.Count}");
-
-                        output.AppendLine();
-
-                        // 개별 Component 분석 결과 출력
-                        foreach (MsiComponentInfo component in components)
-                        {
-                            MsiComponentResultFormatter.Append(
-                                output,
-                                component);
-                        }
-
-                        // Directory 분석 오류에 따른 제한 사항 기록
-                        if (components.Count > 0 && directories == null)
+                        // Directory 분석 실패에 따른 제한 사항 기록
+                        if (components.Count > 0 &&
+                            directories == null)
                         {
                             reportLimitations +=
                                 "- Directory 분석 오류로 Component 참조 및 경로 분석을 완료하지 못했습니다." +
@@ -710,20 +708,114 @@ public class AnalyzerForm : Form
                 }
                 catch (Exception ex)
                 {
-                    // Component 분석 오류가 기존 위험 분석에 영향을 주지 않도록 처리
-                    output.AppendLine("Table Status: ERROR");
-                    output.AppendLine($"Reason: {ex.Message}");
+                    // 분석 실패와 테이블 미존재 구분
+                    components = null;
+
+                    componentTableStatus = "ERROR";
+                    componentAnalysisError = ex.Message;
+
+                    reportLimitations +=
+                        "- Component 분석 오류: " +
+                        ex.Message +
+                        Environment.NewLine;
+                }
+
+                // MSI File 테이블 분석
+                try
+                {
+                    bool hasFileTable =
+                        MsiDatabaseReader.TableExists(
+                            database, "File");
+
+                    if (!hasFileTable)
+                    {
+                        files = new List<MsiFileInfo>();
+
+                        fileTableStatus = "NOT PRESENT";
+
+                        // File 테이블이 없어도 KeyPath 참조 검사
+                        MsiComponentKeyPathAnalyzer.Analyze(
+                            components,
+                            files);
+                    }
+                    else
+                    {
+                        // 기존 Component 분석 결과 재사용
+                        // FileName, Attributes, 참조 관계 및 경로 분석
+                        // Component FILE KeyPath 참조 검증 포함
+                        files =
+                            MsiFileAnalyzer.Read(
+                                database,
+                                components);
+
+                        fileTableStatus =
+                            files.Count > 0
+                                ? "PRESENT"
+                                : "EMPTY";
+                    }
+
+                    // Component 분석 실패에 따른 제한 사항 기록
+                    if (files.Count > 0 &&
+                        components == null)
+                    {
+                        reportLimitations +=
+                            "- Component 분석 오류로 File 참조 관계 및 예상 설치 경로 분석을 완료하지 못했습니다." +
+                            Environment.NewLine;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    // File 분석 실패 상태 기록
+                    files = null;
+
+                    fileTableStatus = "ERROR";
+                    fileAnalysisError = ex.Message;
+
+                    // 미완료 KeyPath 참조 검증 결과 초기화
+                    MsiComponentKeyPathAnalyzer.Analyze(
+                        components,
+                        null);
+
+                    reportLimitations +=
+                        "- File 분석 오류: " +
+                        ex.Message +
+                        Environment.NewLine;
+                }
+
+                // KeyPath 참조 검증 완료 후 Component 결과 출력
+                output.AppendLine(
+                    "========== MSI COMPONENT ANALYSIS ==========");
+
+                output.AppendLine(
+                    $"Table Status: {componentTableStatus}");
+
+                if (components != null)
+                {
+                    output.AppendLine(
+                        $"Total Components: {components.Count}");
+
+                    output.AppendLine();
+
+                    foreach (MsiComponentInfo component in components)
+                    {
+                        MsiComponentResultFormatter.Append(
+                            output,
+                            component);
+                    }
+                }
+                else
+                {
+                    output.AppendLine(
+                        "Total Components: UNKNOWN");
+
+                    output.AppendLine(
+                        $"Reason: {componentAnalysisError}");
 
                     output.AppendLine(
                         "Note: Component analysis is incomplete.");
 
                     output.AppendLine(
                         "Note: CustomAction analysis will continue.");
-
-                    reportLimitations +=
-                        "- Component 분석 오류: " +
-                        ex.Message +
-                        Environment.NewLine;
                 }
 
                 // 정적 Component 분석의 한계 명시
@@ -732,16 +824,85 @@ public class AnalyzerForm : Form
                     "actual installation or runtime paths.");
 
                 output.AppendLine(
-                    "Note: KeyPath classification does not confirm " +
-                    "the existence of referenced resources.");
+                    "Note: FILE KeyPath reference verification " +
+                    "confirms MSI table relationships only.");
+
+                output.AppendLine(
+                    "Note: Referenced resource existence on the " +
+                    "actual file system is not verified.");
 
                 output.AppendLine(
                     "Note: Component attributes do not independently " +
                     "confirm security vulnerabilities.");
 
                 reportLimitations +=
-                    "- Component 분석은 정적 테이블 분석이며 실제 설치 여부, " +
-                    "실행 시점 경로 및 KeyPath 참조 대상의 존재를 보장하지 않습니다." +
+                    "- Component 분석은 정적 테이블 분석이며 FILE KeyPath 참조 검증은 " +
+                    "MSI 내부 참조 관계만 확인합니다. 실제 설치 여부 및 리소스 존재는 검증하지 않습니다." +
+                    Environment.NewLine;
+
+                output.AppendLine();
+
+                // MSI File 분석 결과 출력
+                output.AppendLine(
+                    "========== MSI FILE ANALYSIS ==========");
+
+                output.AppendLine(
+                    $"Table Status: {fileTableStatus}");
+
+                if (files != null)
+                {
+                    output.AppendLine(
+                        $"Total Files: {files.Count}");
+
+                    output.AppendLine();
+
+                    foreach (MsiFileInfo file in files)
+                    {
+                        MsiFileResultFormatter.Append(
+                            output,
+                            file);
+                    }
+                }
+                else
+                {
+                    output.AppendLine(
+                        "Total Files: UNKNOWN");
+
+                    output.AppendLine(
+                        $"Reason: {fileAnalysisError}");
+
+                    output.AppendLine(
+                        "Note: File analysis is incomplete.");
+
+                    output.AppendLine(
+                        "Note: CustomAction analysis will continue.");
+                }
+
+                // 정적 File 분석의 한계 명시
+                output.AppendLine(
+                    "Note: Estimated file paths do not confirm " +
+                    "actual runtime installation paths.");
+
+                output.AppendLine(
+                    "Note: File attributes do not confirm " +
+                    "actual ACL permissions or file integrity.");
+
+                output.AppendLine(
+                    "Note: Compression flags do not independently " +
+                    "confirm actual file compression.");
+
+                output.AppendLine(
+                    "Note: File table analysis does not independently " +
+                    "confirm security vulnerabilities.");
+
+                reportLimitations +=
+                    "- File 분석은 정적 테이블 분석이며 예상 설치 파일 경로, " +
+                    "실제 파일 존재 여부, 무결성 및 실행 시점 경로는 별도 검증이 필요합니다." +
+                    Environment.NewLine;
+
+                reportLimitations +=
+                    "- File Attributes는 MSI에 정의된 속성이며 실제 ACL 권한, " +
+                    "압축 상태 및 체크섬 검증 성공을 의미하지 않습니다." +
                     Environment.NewLine;
 
                 output.AppendLine();

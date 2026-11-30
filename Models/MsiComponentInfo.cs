@@ -1,4 +1,4 @@
-﻿namespace MSIRiskAnalyzer;
+namespace MSIRiskAnalyzer;
 
 // MSI Component 테이블의 구성 요소 정보
 public sealed class MsiComponentInfo
@@ -90,6 +90,19 @@ public sealed class MsiComponentInfo
 
     // 기준 리소스 분석 설명
     public string KeyPathAnalysisReason { get; set; } = "";
+
+    // FILE KeyPath 참조 검증 상태
+    public string KeyPathReferenceStatus { get; set; } =
+        "NOT ANALYZED";
+
+    // FILE KeyPath 참조 검증 설명
+    public string KeyPathReferenceReason { get; set; } = "";
+
+    // 참조가 확인된 File 식별 키
+    public string ReferencedFileKey { get; set; } = "";
+
+    // 참조가 확인된 File의 예상 설치 경로
+    public string ReferencedFileEstimatedPath { get; set; } = "";
 
 
     // ==============================
