@@ -21,10 +21,6 @@ public static class MsiLogAnalyzer
 {
     public static MsiLogResult Analyze(string path)
     {
-        if (!File.Exists(path))
-            throw new FileNotFoundException(
-                "MSI 로그 파일이 없습니다.", path);
-
         var result = new MsiLogResult { FilePath = path };
 
         var evidence = new List<string>();

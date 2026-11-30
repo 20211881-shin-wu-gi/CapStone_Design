@@ -28,13 +28,17 @@ public static class CanaryVerifier
 
         try
         {
-            if (!File.Exists(msiPath) ||
-                !File.Exists(evidencePath) ||
-                !File.Exists(installLogPath))
+            // 파일 존재 여부와 접근 권한 부족을 구분하기 위해 실제 읽기 권한으로 파일 열기 수행
+            using (File.OpenRead(msiPath))
             {
-                result.Reason =
-                    "MSI, Canary 증거 또는 설치 로그가 없습니다.";
-                return result;
+            }
+
+            using (File.OpenRead(evidencePath))
+            {
+            }
+
+            using (File.OpenRead(installLogPath))
+            {
             }
 
             using var document = JsonDocument.Parse(
@@ -178,9 +182,27 @@ public static class CanaryVerifier
 
             return result;
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            result.Verified = false;
+            result.Status = "ACCESS RESTRICTED";
+            result.Reason = "증거 파일 접근 권한이 부족합니다: " + ex.Message;
+            return result;
+        }
+        catch (FileNotFoundException ex)
+        {
+            return Fail(result, "검증 파일이 없습니다: " + ex.Message);
+        }
+        catch (DirectoryNotFoundException ex)
+        {
+            return Fail(result, "검증 디렉터리가 없습니다: " + ex.Message);
+        }
         catch (Exception ex)
         {
-            return Fail(result, "검증 오류: " + ex.Message);
+            result.Verified = false;
+            result.Status = "VERIFICATION ERROR";
+            result.Reason = "검증 처리 오류: " + ex.Message;
+            return result;
         }
     }
 

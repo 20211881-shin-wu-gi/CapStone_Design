@@ -580,7 +580,13 @@ public class AnalyzerForm : Form
                 var analysisResults = new List<AnalysisResult>();
 
                 bool canaryVerified = false;
+                bool verificationAccessRestricted = false;
+                bool verificationError = false;
+
                 CanaryVerificationResult? canaryEvidence = null;
+
+                string correlationStatus = "NOT ATTEMPTED";
+
                 int count = 0;
 
                 if (hasCustomActionTable)
@@ -855,15 +861,20 @@ public class AnalyzerForm : Form
                                             evidencePath,
                                             installLogPath);
 
+                                    // 성공 여부와 관계없이 실행 검증 결과 출력
+                                    output.AppendLine();
+                                    output.AppendLine("[CANARY LAB VERIFICATION]");
+                                    output.AppendLine(
+                                        $"Status: {(verification.Verified
+                                            ? "HISTORICAL EXECUTION VERIFIED"
+                                            : verification.Status)}");
+
+                                    output.AppendLine($"Reason: {verification.Reason}");
+
                                     if (verification.Verified)
                                     {
                                         canaryVerified = true;
                                         canaryEvidence = verification;
-
-                                        output.AppendLine();
-                                        output.AppendLine("[CANARY LAB VERIFICATION]");
-                                        output.AppendLine(
-                                            "Status: HISTORICAL EXECUTION VERIFIED");
 
                                         output.AppendLine(
                                             $"Execution User: {verification.ExecutionUser}");
@@ -873,6 +884,21 @@ public class AnalyzerForm : Form
 
                                         output.AppendLine(
                                             $"Script Path: {verification.ScriptPath}");
+                                    }
+                                    else
+                                    {
+                                        // 검증 실패 유형을 종합 상태에 반영
+                                        if (verification.Status == "ACCESS RESTRICTED")
+                                            verificationAccessRestricted = true;
+
+                                        if (verification.Status == "VERIFICATION ERROR")
+                                            verificationError = true;
+
+                                        // 실제 검증 과정에서 확인된 제한 사항 저장
+                                        reportLimitations +=
+                                            $"- {action}: {verification.Status} - " +
+                                            verification.Reason +
+                                            Environment.NewLine;
                                     }
                                 }
                             }
@@ -974,13 +1000,23 @@ public class AnalyzerForm : Form
                         ? Warning
                         : TextMuted;
 
+                // 실행 검증 상태를 위험 판정과 독립적으로 집계
                 verificationValue.Text = canaryVerified
                     ? "HISTORICAL VERIFIED"
-                    : "NOT VERIFIED";
+                    : verificationAccessRestricted
+                        ? "ACCESS RESTRICTED"
+                        : verificationError
+                            ? "VERIFICATION ERROR"
+                            : "NOT VERIFIED";
 
-                verificationValue.ForeColor = canaryVerified
-                    ? Color.FromArgb(248, 113, 113)
-                    : TextMuted;
+                // 실행 검증 상태별 색상 지정
+                verificationValue.ForeColor = verificationValue.Text switch
+                {
+                    "HISTORICAL VERIFIED" => Accent,
+                    "ACCESS RESTRICTED" => Warning,
+                    "VERIFICATION ERROR" => Color.FromArgb(248, 113, 113),
+                    _ => TextMuted
+                };
 
                 
                 // 종합 분석 결과에 따른 위험 설명 생성
@@ -1042,6 +1078,9 @@ public class AnalyzerForm : Form
                                 msiLog,
                                 sysmonEvents);
 
+                        // 증거 연계 분석 결과를 별도로 저장
+                        correlationStatus = correlation.Status;
+
                         output.AppendLine($"Status: {correlation.Status}");
                         output.AppendLine($"Reason: {correlation.Reason}");
 
@@ -1050,12 +1089,39 @@ public class AnalyzerForm : Form
                             output.AppendLine($"- {evidence}");
                         }
                     }
+                    catch (Exception ex) when (
+                        ex is UnauthorizedAccessException ||
+                        ex is System.Security.SecurityException ||
+                        ex.HResult == unchecked((int)0x80070005))
+                    {
+                        // 증거 조회 권한 부족은 일반 검증 실패와 구분
+                        correlationStatus = "ACCESS RESTRICTED";
+
+                        output.AppendLine($"Status: {correlationStatus}");
+                        output.AppendLine(
+                            "Reason: 실행 증거 조회 권한이 부족합니다.");
+
+                        output.AppendLine($"Detail: {ex.Message}");
+
+                        reportLimitations +=
+                            "- 증거 연계 분석 접근 제한: " +
+                            ex.Message +
+                            Environment.NewLine;
+                    }
                     catch (Exception ex)
                     {
-                        // Sysmon 접근 실패 등이 기존 MSI 분석에 영향을 주지 않도록 처리
-                        output.AppendLine("Status: NOT CORRELATED");
+                        // 추가 증거 분석 오류가 기존 위험 판정에 영향을 주지 않도록 처리
+                        correlationStatus = "VERIFICATION ERROR";
+
+                        output.AppendLine($"Status: {correlationStatus}");
                         output.AppendLine(
-                            "추가 증거 분석을 완료하지 못했습니다: " + ex.Message);
+                            "추가 증거 분석을 완료하지 못했습니다: " +
+                            ex.Message);
+
+                        reportLimitations +=
+                            "- 증거 연계 분석 오류: " +
+                            ex.Message +
+                            Environment.NewLine;
                     }
 
                     output.AppendLine(
@@ -1068,10 +1134,12 @@ public class AnalyzerForm : Form
                 output.AppendLine(analysisSummary.ToDisplayText());
 
                 output.AppendLine($"Total CustomActions: {count}");
+                // GUI와 상세 로그의 최종 검증 상태 일치
                 output.AppendLine(
-                    canaryVerified
-                        ? "Verification: HISTORICAL EXECUTION VERIFIED"
-                        : "Verification: NOT VERIFIED");
+                    $"Verification: {verificationValue.Text}");
+
+                output.AppendLine(
+                    $"Evidence Correlation: {correlationStatus}");
                 resultBox.Text = output.ToString();
                 
 
@@ -1109,6 +1177,10 @@ public class AnalyzerForm : Form
 
                 summary.AppendLine(
                     $"Verification  : {verificationValue.Text}");
+
+                // 보고서에 증거 연계 분석 상태 별도 표시
+                summary.AppendLine(
+                    $"Evidence Correlation : {correlationStatus}");
 
                 summary.AppendLine();
                 summary.AppendLine("[Risk Explanation]");
