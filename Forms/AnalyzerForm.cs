@@ -47,27 +47,6 @@ public class AnalyzerForm : Form
     // 보고서 저장 버튼
     private readonly Button reportButton;
 
-    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
-    private static extern uint MsiOpenDatabase(
-        string databasePath, IntPtr persist, out IntPtr database);
-
-    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
-    private static extern uint MsiDatabaseOpenView(
-        IntPtr database, string query, out IntPtr view);
-
-    [DllImport("msi.dll")]
-    private static extern uint MsiViewExecute(IntPtr view, IntPtr record);
-
-    [DllImport("msi.dll")]
-    private static extern uint MsiViewFetch(IntPtr view, out IntPtr record);
-
-    [DllImport("msi.dll", CharSet = CharSet.Unicode)]
-    private static extern uint MsiRecordGetString(
-        IntPtr record, uint field, StringBuilder value, ref uint size);
-
-    [DllImport("msi.dll")]
-    private static extern uint MsiCloseHandle(IntPtr handle);
-
     public AnalyzerForm()
     {
         Text = "MSI Security Analyzer";
@@ -510,11 +489,9 @@ public class AnalyzerForm : Form
 
         try
         {
-            uint status = MsiOpenDatabase(
-                dialog.FileName, IntPtr.Zero, out IntPtr database);
-
-            if (status != 0)
-                throw new Exception($"MSI 열기 실패: {status}");
+            // MSI 데이터베이스를 읽기 전용으로 열기
+            IntPtr database =
+                MsiDatabaseReader.OpenDatabase(dialog.FileName);
 
             try
             {
@@ -531,11 +508,13 @@ public class AnalyzerForm : Form
                 output.AppendLine();
 
                 
-                // CustomAction 테이블 존재 여부 확인
+                // CustomAction 테이블 존재 여부 및 상태 확인
                 int tableStatus =
-                    MsiDatabaseIsTablePersistent(database, "CustomAction");
+                    MsiDatabaseReader.GetTableStatus(
+                        database, "CustomAction");
 
-                bool hasCustomActionTable = tableStatus == 1;
+                bool hasCustomActionTable =
+                    tableStatus == 0 || tableStatus == 1;
 
                 output.AppendLine(
                     $"CustomAction table status: {tableStatus}");
@@ -1147,101 +1126,75 @@ public class AnalyzerForm : Form
             }
             finally
             {
-                MsiCloseHandle(database);
+                // MSI 데이터베이스 핸들 해제
+                MsiDatabaseReader.CloseDatabase(database);
             }
         }
         catch (Exception ex)
         {
+            // MSI 분석 실패 상태 표시
+            productValue.Text = "MSI 분석 실패";
+
+            // 위험 판정 상태 초기화
             riskValue.Text = "ERROR";
             riskValue.ForeColor = Color.FromArgb(248, 113, 113);
+
+            // 사용자 쓰기 권한 상태 초기화
             writableValue.Text = "UNKNOWN";
+            writableValue.ForeColor = Color.FromArgb(148, 163, 184);
+
+            // 실행 검증 상태 초기화
             verificationValue.Text = "NOT VERIFIED";
-            reasonValue.Text = "분석 중 오류가 발생했습니다.";
-            resultBox.Text = ex.ToString();
+            verificationValue.ForeColor = Color.FromArgb(148, 163, 184);
+
+            // 분석 도중 오류가 발생한 경우 CustomAction 정보 초기화
+            actionNameValue.Text = "-";
+            actionTypeValue.Text = "-";
+            actionBaseTypeValue.Text = "-";
+            actionKindValue.Text = "-";
+            executionValue.Text = "-";
+            impersonationValue.Text = "-";
+
+            // 사용자에게 실제 오류 원인 안내
+            reasonValue.Text = $"MSI 분석 실패: {ex.Message}";
+
+            // 오류 발생 시 보고서 저장 차단
+            reportReady = false;
+            reportButton.Enabled = false;
+
+            // 미완료 분석 및 이전 보고서 데이터 초기화
+            reportSummary = "";
+            reportEvidence = "";
+            reportLimitations = "";
+
+            // 사용자용 오류 정보와 기술적 오류 정보 구분
+            var errorOutput = new StringBuilder();
+
+            errorOutput.AppendLine("========== MSI ANALYSIS ERROR ==========");
+            errorOutput.AppendLine($"File: {dialog.FileName}");
+            errorOutput.AppendLine("Status: ERROR");
+            errorOutput.AppendLine($"Reason: {ex.Message}");
+            errorOutput.AppendLine();
+
+            errorOutput.AppendLine("[ANALYSIS LIMITATION]");
+            errorOutput.AppendLine("MSI 분석을 완료하지 못했습니다.");
+            errorOutput.AppendLine("위험 여부를 판단할 수 없습니다.");
+            errorOutput.AppendLine("유효한 MSI 파일인지 확인한 후 다시 시도하십시오.");
+            errorOutput.AppendLine();
+
+            errorOutput.AppendLine("[TECHNICAL ERROR DETAILS]");
+            errorOutput.AppendLine(ex.ToString());
+
+            resultBox.Text = errorOutput.ToString();
         }
     }
 
-    [System.Runtime.InteropServices.DllImport(
-        "msi.dll",
-        CharSet = System.Runtime.InteropServices.CharSet.Unicode,
-        EntryPoint = "MsiDatabaseIsTablePersistentW")]
-    private static extern int MsiDatabaseIsTablePersistent(
-        IntPtr database,
-        string tableName);
-
-    private static string GetProperty(IntPtr database, string property)
+    // 공통 MSI 데이터베이스 모듈을 사용하여 속성 조회
+    private static string GetProperty(
+        IntPtr database, string property)
     {
-        string query =
-            $"SELECT `Value` FROM `Property` WHERE `Property`='{property.Replace("'", "''")}'";
-
-        uint status = MsiDatabaseOpenView(database, query, out IntPtr view);
-
-        if (status != 0)
-            throw new Exception($"Property 조회 실패: {status}");
-
-        try
-        {
-            status = MsiViewExecute(view, IntPtr.Zero);
-
-            if (status != 0)
-                throw new Exception($"Property 실행 실패: {status}");
-
-            status = MsiViewFetch(view, out IntPtr record);
-
-            if (status == 259)
-                return "(not found)";
-
-            if (status != 0)
-                throw new Exception($"Property 결과 오류: {status}");
-
-            try
-            {
-                return ReadString(record, 1);
-            }
-            finally
-            {
-                MsiCloseHandle(record);
-            }
-        }
-        finally
-        {
-            MsiCloseHandle(view);
-        }
-    }
-
-    private static string ReadString(IntPtr record, uint field)
-    {
-        uint size = 0;
-        uint status = MsiRecordGetString(
-            record, field, new StringBuilder(1), ref size);
-
-        if (status != 0 && status != 234)
-            throw new Exception($"문자열 크기 조회 실패: {status}");
-
-        var buffer = new StringBuilder(checked((int)size + 1));
-        uint capacity = (uint)buffer.Capacity;
-
-        status = MsiRecordGetString(record, field, buffer, ref capacity);
-
-        if (status != 0)
-            throw new Exception($"문자열 읽기 실패: {status}");
-
-        return buffer.ToString();
+        return MsiDatabaseReader.ReadProperty(
+            database, property) ?? "(not found)";
     }
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
