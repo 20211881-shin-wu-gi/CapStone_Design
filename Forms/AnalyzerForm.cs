@@ -1005,6 +1005,7 @@ public class AnalyzerForm : Form
 
                 // 개별 CustomAction 분석 결과 저장
                 var analysisResults = new List<AnalysisResult>();
+                var dynamicEvidence = new List<DynamicEvidenceInfo>();
                 var detailedAclResults =
                     new List<CustomActionAclAnalysisResult>();
 
@@ -1479,6 +1480,11 @@ public class AnalyzerForm : Form
                                             evidencePath,
                                             installLogPath);
 
+                                    dynamicEvidence.Add(
+                                        DynamicEvidenceAdapter.FromCanary(
+                                            verification,
+                                            TimeZoneInfo.Local));
+
                                     // 성공 여부와 관계없이 실행 검증 결과 출력
                                     output.AppendLine();
                                     output.AppendLine("[CANARY LAB VERIFICATION]");
@@ -1697,6 +1703,9 @@ public class AnalyzerForm : Form
                         MsiLogResult msiLog =
                             MsiLogAnalyzer.Analyze(installLogPath);
 
+                        dynamicEvidence.Add(
+                            DynamicEvidenceAdapter.FromMsiLog(msiLog));
+
                         // Canary 실행 시각을 기준으로 과거 Sysmon 이벤트 검색
                         DateTime canaryTime = DateTime.Parse(
                             canaryEvidence.ExecutionTime,
@@ -1704,6 +1713,39 @@ public class AnalyzerForm : Form
 
                         var sysmonEvents =
                             SysmonAnalyzer.GetEventsAround(canaryTime, 5);
+
+                        // 구조화된 Sysmon 증거는 기존 검증과 별도로 수집
+                        try
+                        {
+                            var center = new DateTimeOffset(canaryTime)
+                                .ToUniversalTime();
+
+                            var options = new SysmonCollectionOptions
+                            {
+                                StartTimeUtc = center.AddMinutes(-5),
+                                EndTimeUtc = center.AddMinutes(5),
+                                MaxEvents = 2000
+                            };
+
+                            options.EventIds.Clear();
+                            options.EventIds.Add(1);
+
+                            var collection =
+                                SysmonEventCollector.Collect(options);
+
+                            dynamicEvidence.AddRange(
+                                DynamicEvidenceAdapter.FromSysmonEvents(
+                                    collection));
+                        }
+                        catch (Exception)
+                        {
+                            dynamicEvidence.Add(
+                                DynamicEvidenceAdapter.FromSysmonCollection(null));
+
+                            reportLimitations +=
+                                "- 구조화된 Sysmon 증거 수집 실패." +
+                                Environment.NewLine;
+                        }
 
                         // 세 가지 증거의 연관성 분석
                         EvidenceCorrelationResult correlation =
@@ -1763,6 +1805,77 @@ public class AnalyzerForm : Form
                     output.AppendLine();
                 }
 
+                // 기존 위험 판정과 독립적으로 통합 증거 분석 수행
+                string dynamicSummary = "NotAnalyzed";
+
+                try
+                {
+                    foreach (var item in analysisResults)
+                    {
+                        dynamicEvidence.Add(
+                            DynamicEvidenceAdapter.FromStaticAnalysis(item));
+
+                        dynamicEvidence.Add(
+                            DynamicEvidenceAdapter.FromEffectiveAccess(
+                                item.EffectiveAccess,
+                                item.FilePath,
+                                item.ActionName));
+
+                        if (item.DetailedAclResult != null)
+                        {
+                            foreach (var acl in item.DetailedAclResult.Targets)
+                            {
+                                dynamicEvidence.Add(
+                                    DynamicEvidenceAdapter.FromAclTarget(
+                                        acl,
+                                        item.FilePath,
+                                        item.ActionName));
+                            }
+                        }
+                    }
+
+                    // 과거 실행 증거가 없으면 미수집 상태를 명시
+                    if (canaryEvidence == null || !canaryEvidence.Verified)
+                    {
+                        dynamicEvidence.Add(
+                            DynamicEvidenceAdapter.FromMsiLog(null));
+
+                        dynamicEvidence.Add(
+                            DynamicEvidenceAdapter.FromSysmonCollection(null));
+                    }
+
+                    var integrated =
+                        DynamicEvidenceAnalysisEngine.Analyze(
+                            dynamicEvidence);
+
+                    dynamicSummary =
+                        DynamicEvidenceResultFormatter.FormatSummary(
+                            integrated);
+
+                    output.AppendLine();
+                    output.AppendLine(
+                        DynamicEvidenceResultFormatter.Format(integrated));
+
+                    foreach (string limitation in integrated.Limitations)
+                    {
+                        reportLimitations +=
+                            "- " + limitation + Environment.NewLine;
+                    }
+                }
+                catch (Exception ex)
+                {
+                    dynamicSummary = "AnalysisError";
+
+                    output.AppendLine();
+                    output.AppendLine("========== DYNAMIC EVIDENCE ANALYSIS ==========");
+                    output.AppendLine("Status: AnalysisError");
+                    output.AppendLine("Error Type: " + ex.GetType().Name);
+
+                    reportLimitations +=
+                        "- 통합 증거 분석을 완료하지 못했습니다." +
+                        Environment.NewLine;
+                }
+
                 // 전체 CustomAction 분석 통계 출력
                 output.AppendLine();
                 output.AppendLine(analysisSummary.ToDisplayText());
@@ -1811,6 +1924,10 @@ public class AnalyzerForm : Form
                 summary.AppendLine();
                 summary.AppendLine("[Risk Explanation]");
                 summary.AppendLine(reasonValue.Text);
+
+                summary.AppendLine();
+                summary.AppendLine("[Dynamic Evidence Summary]");
+                summary.AppendLine(dynamicSummary);
 
                 reportSummary = summary.ToString();
                 reportEvidence = output.ToString();
