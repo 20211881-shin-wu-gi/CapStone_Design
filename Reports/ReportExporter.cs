@@ -20,6 +20,7 @@ public static class ReportExporter
         output.AppendLine(new string('=', 65));
         output.AppendLine();
 
+        output.AppendLine("========== ANALYSIS SUMMARY ==========");
         output.AppendLine(summary);
         output.AppendLine();
 
@@ -55,103 +56,371 @@ public static class ReportExporter
         <html lang="ko">
         <head>
             <meta charset="UTF-8">
+            <meta name="viewport"
+                  content="width=device-width, initial-scale=1">
+            <meta http-equiv="Content-Security-Policy"
+                  content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
             <title>MSI Security Analysis Report</title>
+
             <style>
+                * {
+                    box-sizing: border-box;
+                }
+
+                html {
+                    scroll-behavior: smooth;
+                }
+
                 body {
-                    font-family: 'Malgun Gothic', Arial, sans-serif;
+                    margin: 0;
+                    padding: 32px 20px;
                     background: #f1f5f9;
                     color: #1e293b;
-                    margin: 0;
-                    padding: 40px;
+                    font-family: 'Malgun Gothic',
+                                 'Segoe UI', Arial, sans-serif;
+                    font-size: 14px;
+                    line-height: 1.7;
                 }
 
                 .container {
-                    max-width: 1100px;
-                    margin: auto;
+                    max-width: 1200px;
+                    margin: 0 auto;
                 }
 
                 header {
                     background: #0b1220;
-                    color: white;
-                    padding: 30px;
-                    border-radius: 10px;
+                    color: #ffffff;
+                    border-radius: 12px;
+                    padding: 36px;
                     margin-bottom: 24px;
+                    border-top: 5px solid #2563eb;
+                }
+
+                .brand {
+                    color: #93c5fd;
+                    font-size: 12px;
+                    font-weight: 700;
+                    letter-spacing: 2px;
+                }
+
+                h1 {
+                    font-size: 32px;
+                    line-height: 1.3;
+                    margin: 12px 0;
                 }
 
                 header p {
-                    color: #94a3b8;
+                    color: #cbd5e1;
+                    margin: 6px 0;
+                }
+
+                .header-note {
+                    border-top: 1px solid #334155;
+                    padding-top: 16px;
+                    margin-top: 20px;
+                    font-size: 12px;
+                    color: #cbd5e1;
+                }
+
+                nav {
+                    background: #ffffff;
+                    border: 1px solid #e2e8f0;
+                    border-radius: 10px;
+                    padding: 20px 24px;
+                    margin-bottom: 24px;
+                }
+
+                .nav-title {
+                    color: #475569;
+                    font-size: 12px;
+                    font-weight: 700;
+                    letter-spacing: 1px;
+                    margin-bottom: 10px;
+                }
+
+                .nav-links {
+                    display: flex;
+                    flex-wrap: wrap;
+                    gap: 10px 24px;
+                }
+
+                a {
+                    color: #1d4ed8;
+                    text-decoration: none;
+                }
+
+                a:hover {
+                    text-decoration: underline;
+                }
+
+                a:focus-visible {
+                    outline: 2px solid #2563eb;
+                    outline-offset: 4px;
                 }
 
                 section {
-                    background: white;
+                    background: #ffffff;
                     border: 1px solid #e2e8f0;
                     border-radius: 10px;
-                    padding: 24px;
-                    margin-bottom: 20px;
+                    padding: 28px;
+                    margin-bottom: 24px;
+                    min-width: 0;
+                    scroll-margin-top: 20px;
+                }
+
+                .section-number {
+                    color: #1d4ed8;
+                    font-size: 12px;
+                    font-weight: 700;
+                    letter-spacing: 1px;
                 }
 
                 h2 {
-                    font-size: 20px;
-                    border-bottom: 2px solid #2563eb;
-                    padding-bottom: 12px;
+                    font-size: 22px;
+                    color: #0f172a;
+                    margin: 6px 0 16px;
+                    padding-bottom: 14px;
+                    border-bottom: 1px solid #e2e8f0;
+                }
+
+                .description {
+                    color: #475569;
+                    font-size: 13px;
+                    margin: 0 0 16px;
                 }
 
                 pre {
                     white-space: pre-wrap;
                     overflow-wrap: anywhere;
-                    font-family: Consolas, monospace;
+                    word-break: normal;
+                    font-family: Consolas,
+                                 'Malgun Gothic', monospace;
                     font-size: 13px;
                     line-height: 1.7;
+                    background: #f8fafc;
+                    border: 1px solid #e2e8f0;
+                    border-radius: 6px;
+                    color: #1e293b;
+                    padding: 20px;
+                    margin: 0;
+                    max-width: 100%;
+                    tab-size: 4;
                 }
 
-                .limitations {
-                    border-left: 5px solid #d97706;
+                .boundary {
+                    background: #f8fafc;
+                    border-left: 4px solid #64748b;
+                    padding: 14px 18px;
+                    margin-bottom: 20px;
+                    color: #334155;
+                    font-size: 13px;
+                }
+
+                .back-to-top {
+                    display: inline-block;
+                    margin-top: 16px;
+                    font-size: 12px;
                 }
 
                 footer {
-                    color: #64748b;
-                    font-size: 12px;
                     text-align: center;
+                    color: #475569;
+                    font-size: 12px;
+                    padding: 16px 0 24px;
+                }
+
+                @media (max-width: 640px) {
+                    body {
+                        padding: 12px;
+                    }
+
+                    header {
+                        padding: 24px 20px;
+                    }
+
+                    h1 {
+                        font-size: 25px;
+                    }
+
+                    section, nav {
+                        padding: 18px;
+                    }
+
+                    pre {
+                        padding: 12px;
+                        font-size: 12px;
+                    }
+                }
+
+                @media (prefers-reduced-motion: reduce) {
+                    html {
+                        scroll-behavior: auto;
+                    }
+                }
+
+                @page {
+                    size: A4;
+                    margin: 15mm;
                 }
 
                 @media print {
                     body {
-                        background: white;
+                        background: #ffffff;
                         padding: 0;
+                        color: #000000;
+                    }
+
+                    .container {
+                        max-width: none;
+                    }
+
+                    header {
+                        background: #ffffff;
+                        color: #000000;
+                        border: none;
+                        border-bottom: 2px solid #334155;
+                        border-radius: 0;
+                        padding: 0 0 16px;
+                    }
+
+                    header p, .brand, .header-note {
+                        color: #334155;
+                    }
+
+                    nav, .back-to-top {
+                        display: none;
                     }
 
                     section {
-                        border-radius: 0;
+                        border: none;
+                        padding: 0;
+                        margin-bottom: 20px;
+                        break-inside: auto;
+                    }
+
+                    h2 {
+                        break-after: avoid;
+                    }
+
+                    pre {
+                        background: #ffffff;
+                        color: #000000;
+                        border: none;
+                        padding: 0;
+                        font-size: 9pt;
+                        break-inside: auto;
+                    }
+
+                    footer {
+                        color: #475569;
                     }
                 }
             </style>
         </head>
-        <body>
-            <div class="container">
+
+        <body id="top">
+            <main class="container">
+
                 <header>
+                    <div class="brand">
+                        MSI SECURITY ANALYZER
+                    </div>
+
                     <h1>MSI Security Analysis Report</h1>
-                    <p>Windows MSI Security Assessment</p>
+
+                    <p>
+                        Windows Installer Security Assessment
+                    </p>
+
+                    <div class="header-note">
+                        Rule-based analysis |
+                        Evidence-based assessment
+                    </div>
                 </header>
 
-                <section>
-                    <h2>1. 종합 분석 결과</h2>
+                <nav aria-label="보고서 목차">
+                    <div class="nav-title">
+                        TABLE OF CONTENTS
+                    </div>
+
+                    <div class="nav-links">
+                        <a href="#summary">
+                            01. Analysis Summary
+                        </a>
+
+                        <a href="#evidence">
+                            02. Detailed Analysis
+                        </a>
+
+                        <a href="#limitations">
+                            03. Analysis Limitations
+                        </a>
+                    </div>
+                </nav>
+
+                <section id="summary">
+                    <div class="section-number">
+                        01 / ANALYSIS SUMMARY
+                    </div>
+
+                    <h2>Analysis Summary</h2>
+
+                    <p class="description">
+                        분석 결과 및 주요 관측 정보
+                    </p>
+
                     <pre>{{safeSummary}}</pre>
+
+                    <a class="back-to-top" href="#top">
+                        Back to top
+                    </a>
                 </section>
 
-                <section>
-                    <h2>2. 상세 분석 및 검증 증거</h2>
+                <section id="evidence">
+                    <div class="section-number">
+                        02 / DETAILED ANALYSIS
+                    </div>
+
+                    <h2>Detailed Analysis</h2>
+
+                    <p class="description">
+                        분석 엔진에서 제공한 상세 결과 및 증거
+                    </p>
+
                     <pre>{{safeEvidence}}</pre>
+
+                    <a class="back-to-top" href="#top">
+                        Back to top
+                    </a>
                 </section>
 
-                <section class="limitations">
-                    <h2>3. 분석 범위 및 한계</h2>
+                <section id="limitations">
+                    <div class="section-number">
+                        03 / ANALYSIS LIMITATIONS
+                    </div>
+
+                    <h2>Analysis Limitations</h2>
+
+                    <div class="boundary">
+                        위험 지표의 관측은 비인가 권한상승 성공을
+                        의미하지 않습니다.
+                        분석 결과는 수집된 증거 및 적용된
+                        분석 규칙의 범위에 한정됩니다.
+                    </div>
+
                     <pre>{{safeLimitations}}</pre>
+
+                    <a class="back-to-top" href="#top">
+                        Back to top
+                    </a>
                 </section>
 
                 <footer>
-                    Generated by MSI Security Analyzer
+                    MSI Security Analyzer |
+                    Security Assessment Report
                 </footer>
-            </div>
+
+            </main>
         </body>
         </html>
         """;

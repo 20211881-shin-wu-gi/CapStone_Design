@@ -35,6 +35,9 @@ public sealed class EvidenceIntegrityForm : Form
 
     public EvidenceIntegrityForm(string selectedMsiPath = "")
     {
+        // 기존 화면 초기화 이후 공통 스타일 적용
+        Load += (_, _) => UiAnalysisFormStyle.Apply(this);
+
         Text = "Evidence Integrity Analyzer";
 
         ClientSize = new Size(1160, 780);

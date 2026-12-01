@@ -22,6 +22,9 @@ public sealed class IntegratedRiskForm : Form
     public IntegratedRiskForm(
         IntegratedRiskAnalysisResult result)
     {
+        // 기존 화면 초기화 이후 공통 스타일 적용
+        Load += (_, _) => UiAnalysisFormStyle.Apply(this);
+
         ArgumentNullException.ThrowIfNull(result);
 
         // 동일 분석 결과를 화면과 보고서에서 재사용

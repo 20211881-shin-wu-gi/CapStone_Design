@@ -51,6 +51,9 @@ public sealed class MsiMultiAnalysisForm : Form
     public MsiMultiAnalysisForm(
         string? initialMsiPath = null)
     {
+        // 기존 화면 초기화 이후 공통 스타일 적용
+        Load += (_, _) => UiAnalysisFormStyle.Apply(this);
+
         Text = "다중 MSI 비교 분석";
         ClientSize = new Size(1100, 800);
         MinimumSize = new Size(900, 680);

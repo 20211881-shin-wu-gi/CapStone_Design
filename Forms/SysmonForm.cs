@@ -48,6 +48,9 @@ public sealed class SysmonForm : Form
 
     public SysmonForm()
     {
+        // 기존 화면 초기화 이후 공통 스타일 적용
+        Load += (_, _) => UiAnalysisFormStyle.Apply(this);
+
         Text = "Sysmon Event Analyzer";
         Size = new Size(1200, 850);
         MinimumSize = new Size(850, 650);

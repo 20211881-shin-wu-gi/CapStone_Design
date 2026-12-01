@@ -46,6 +46,9 @@ public sealed class MsiExecutionComparisonForm : Form
     public MsiExecutionComparisonForm(
         string? selectedMsiPath = null)
     {
+        // 기존 화면 초기화 이후 공통 스타일 적용
+        Load += (_, _) => UiAnalysisFormStyle.Apply(this);
+
         Text = "설치·복구 비교 분석";
         ClientSize = new Size(1080, 780);
         MinimumSize = new Size(850, 650);

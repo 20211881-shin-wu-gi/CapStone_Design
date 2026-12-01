@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Drawing;
 using System.IO;
 using System.Text;
@@ -26,6 +26,9 @@ public sealed class MsiLogForm : Form
 
     public MsiLogForm(string selectedMsiPath = "")
     {
+        // 기존 화면 초기화 이후 공통 스타일 적용
+        Load += (_, _) => UiAnalysisFormStyle.Apply(this);
+
         this.selectedMsiPath = selectedMsiPath;
         Text = "MSI Installation Log Analyzer";
         ClientSize = new Size(1100, 720);
@@ -366,9 +369,3 @@ public sealed class MsiLogForm : Form
         }
     }
 }
-
-
-
-
-
-

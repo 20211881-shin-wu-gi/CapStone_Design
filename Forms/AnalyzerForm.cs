@@ -405,6 +405,38 @@ public class AnalyzerForm : Form
         };
 
         logPanel.Controls.Add(resultBox);
+
+        // 기존 분석 컨트롤과 이벤트를 유지하며 공통 화면 적용
+        UiDashboardLayout.Apply(
+            this,
+            title,
+            subTitle,
+            new Button[]
+            {
+                selectButton,
+                effectiveAccessButton,
+                logButton,
+                sysmonButton,
+                integrityButton,
+                additionalAnalysisButton,
+                reportButton
+            },
+            fileNameValue,
+            productValue,
+            riskValue,
+            writableValue,
+            verificationValue,
+            new Label[]
+            {
+                actionNameValue,
+                actionTypeValue,
+                actionBaseTypeValue,
+                actionKindValue,
+                executionValue,
+                impersonationValue
+            },
+            reasonValue,
+            resultBox);
     }
 
 
