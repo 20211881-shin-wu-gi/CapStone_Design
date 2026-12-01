@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.IO;
 using System.Security.AccessControl;
 using System.Security.Principal;
@@ -32,6 +32,143 @@ public static class RiskAnalyzer
         Unknown,
         NotWritable,
         Writable
+    }
+
+    // 기존 위험 분석 결과와 신규 세부 ACL 분석 근거 연결
+    public static AnalysisResult AnalyzeWithDetailedAcl(
+        string filePath,
+        string productName,
+        string productVersion,
+        CustomActionInfo action,
+        CustomActionTargetInfo? targetInfo)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+
+        // 기존 위험 판정 로직을 그대로 사용
+        AnalysisResult result = AnalyzeStructured(
+            filePath,
+            productName,
+            productVersion,
+            action.Action,
+            action.Type,
+            action.Target);
+
+        // 세부 경로 분석 정보가 없는 경우 기존 결과만 반환
+        if (targetInfo == null)
+        {
+            result.DetailedAclLinkReason =
+                "CustomAction 경로 분석 정보가 없습니다.";
+
+            return result;
+        }
+
+        // 다른 CustomAction의 분석 결과 연결 방지
+        if (!string.Equals(
+                action.Action,
+                targetInfo.ActionName,
+                StringComparison.Ordinal) ||
+            action.Type != targetInfo.OriginalType ||
+            result.BaseActionType != targetInfo.BaseType ||
+            !string.Equals(
+                action.Source,
+                targetInfo.OriginalSource,
+                StringComparison.Ordinal) ||
+            !string.Equals(
+                action.Target,
+                targetInfo.OriginalTarget,
+                StringComparison.Ordinal))
+        {
+            result.DetailedAclLinkReason =
+                "CustomAction 식별 정보가 일치하지 않습니다.";
+
+            return result;
+        }
+
+        // 기존 실행 모드가 잘못된 경우 신규 분석 보류
+        if (!result.IsExecutionModeValid)
+        {
+            result.DetailedAclLinkReason =
+                "유효하지 않은 CustomAction 실행 모드입니다.";
+
+            return result;
+        }
+
+        // 민감한 참조는 통합 분석기의 제한 정책을 적용
+        result.DetailedAclAnalysisAttempted = true;
+
+        try
+        {
+            CustomActionAclAnalysisResult detailed =
+                CustomActionAclAnalyzer.Analyze(
+                    targetInfo,
+                    result.IsElevatedCandidate,
+                    result.BaseActionType == 34 &&
+                    result.ActionKind == CustomActionKind.Exe &&
+                    result.PathAnalysisSupported
+                        ? result.LegacyValidatedFilePath
+                        : null);
+
+            // 분석 결과의 식별 정보 재확인
+            if (!string.Equals(
+                    detailed.ActionName,
+                    result.ActionName,
+                    StringComparison.Ordinal) ||
+                detailed.OriginalType != result.ActionType ||
+                detailed.BaseType != result.BaseActionType ||
+                detailed.IsElevatedCandidate !=
+                    result.IsElevatedCandidate)
+            {
+                result.DetailedAclLinkReason =
+                    "통합 ACL 결과의 식별 정보가 일치하지 않습니다.";
+
+                return result;
+            }
+
+            // 분석 과정에서 변경이 보고된 결과는 연결하지 않음
+            if (detailed.ModificationReported ||
+                detailed.RiskVerdictChangeReported)
+            {
+                result.DetailedAclLinkReason =
+                    "통합 ACL 분석의 안전성 상태를 확인해야 합니다.";
+
+                return result;
+            }
+
+            // 정적 분석 결과가 실행 검증으로 승격되는 것을 방지
+            if (detailed.RuntimePathVerified ||
+                detailed.RuntimeExecutionVerified ||
+                detailed.EffectiveAccessFullyVerified ||
+                detailed.UnauthorizedPrivilegeEscalationVerified ||
+                detailed.Targets.Any(target =>
+                    target.RuntimePathVerified ||
+                    target.RuntimeExecutionVerified ||
+                    target.EffectiveAccessFullyVerified ||
+                    target.UnauthorizedPrivilegeEscalationVerified))
+            {
+                result.DetailedAclLinkReason =
+                    "현재 분석 범위를 초과한 검증 상태가 포함되어 있습니다.";
+
+                return result;
+            }
+
+            // 기존 위험 등급과 검증 상태는 변경하지 않음
+            result.DetailedAclResult = detailed;
+            result.DetailedAclEvidenceLinked = true;
+
+            result.DetailedAclLinkReason =
+                "기존 위험 판정을 유지하고 세부 ACL 분석 결과를 연결했습니다.";
+
+            return result;
+        }
+        catch (Exception ex)
+        {
+            // 신규 분석 실패가 기존 위험 분석에 영향을 주지 않도록 처리
+            result.DetailedAclLinkReason =
+                "세부 ACL 분석 결과 연결 실패: " +
+                ex.GetType().Name;
+
+            return result;
+        }
     }
 
     public static AnalysisResult AnalyzeStructured(
@@ -165,7 +302,104 @@ public static class RiskAnalyzer
 
         output.AppendLine($"Script Path : {scriptPath}");
 
-        if (!Path.IsPathFullyQualified(scriptPath) ||
+        // 기존 분석기에도 신규 ACL 경로 적합성 검사 적용
+        var legacyPathCandidate =
+            CustomActionAclTargetSelector.Evaluate(
+                actionName,
+                scriptPath,
+                CustomActionAclTargetRole.ReferencedResource,
+                AclObjectKind.File);
+
+        bool legacyPathAllowed =
+            legacyPathCandidate.Status ==
+                CustomActionAclTargetStatus.Candidate;
+
+        // 로컬 고정 드라이브 및 경로 구성 요소 검사
+        if (legacyPathAllowed)
+        {
+            try
+            {
+                string? root = Path.GetPathRoot(scriptPath);
+
+                if (string.IsNullOrWhiteSpace(root) ||
+                    new DriveInfo(root).DriveType != DriveType.Fixed)
+                {
+                    legacyPathAllowed = false;
+                }
+                else
+                {
+                    string current = root;
+
+                    var attributes = File.GetAttributes(current);
+
+                    if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        legacyPathAllowed = false;
+                    }
+
+                    string[] segments = scriptPath
+                        .Substring(root.Length)
+                        .Split(
+                            '\\',
+                            StringSplitOptions.RemoveEmptyEntries);
+
+                    foreach (string segment in segments)
+                    {
+                        if (!legacyPathAllowed)
+                        {
+                            break;
+                        }
+
+                        string deviceName =
+                            segment.Split('.')[0]
+                                .TrimEnd()
+                                .ToUpperInvariant();
+
+                        bool reservedName =
+                            deviceName is "CON" or "PRN" or
+                                "AUX" or "NUL" or "CONIN$" or "CONOUT$" ||
+                            (deviceName.Length == 4 &&
+                             (deviceName.StartsWith("COM",
+                                  StringComparison.Ordinal) ||
+                              deviceName.StartsWith("LPT",
+                                  StringComparison.Ordinal)) &&
+                             "123456789¹²³".Contains(deviceName[3]));
+
+                        if (reservedName ||
+                            segment.EndsWith('.') ||
+                            segment.EndsWith(' '))
+                        {
+                            legacyPathAllowed = false;
+                            break;
+                        }
+
+                        current = Path.Combine(current, segment);
+
+                        attributes = File.GetAttributes(current);
+
+                        if ((attributes &
+                            (FileAttributes.ReparsePoint |
+                             FileAttributes.Device)) != 0)
+                        {
+                            legacyPathAllowed = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // 안전성을 확인하지 못한 경로는 분석하지 않음
+                legacyPathAllowed = false;
+            }
+        }
+
+        output.AppendLine(
+            $"Legacy ACL Path Safety Check: " +
+            $"{(legacyPathAllowed ? "PASSED" : "RESTRICTED")}");
+
+        if (!legacyPathAllowed ||
+            !Path.IsPathFullyQualified(scriptPath) ||
             !File.Exists(scriptPath))
         {
             result.PathAnalysisSupported = false;
@@ -192,6 +426,9 @@ public static class RiskAnalyzer
         // 실제 파일 경로 확인 완료
         result.PathAnalysisSupported = true;
         result.AnalysisLimitation = "";
+
+        // 기존 분석에서 확인한 경로를 보조 ACL 근거로 보존
+        result.LegacyValidatedFilePath = scriptPath;
         
         // 대상 스크립트 파일의 ACL 검사
         AclCheck fileAcl = CheckAcl(

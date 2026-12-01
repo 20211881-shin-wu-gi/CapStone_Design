@@ -123,7 +123,9 @@ public static class CustomActionCommandLineAnalyzer
                     formattedTarget.Status == "INVALID"
                         ? "INVALID"
                         : "RUNTIME REQUIRED",
-                    "완전한 Target 문자열 해석 결과가 필요합니다.");
+                    "완전한 Target 문자열 해석 결과가 필요합니다. " +
+                    "명령줄 인자의 경로 후보 수집도 보류되었습니다. " +
+                    "실제 실행 경로 및 참조 파일은 별도 증거를 통해 확인해야 합니다.");
             }
 
             target = formattedTarget.ResolvedValue;

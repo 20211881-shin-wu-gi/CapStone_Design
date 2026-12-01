@@ -1,4 +1,4 @@
-﻿namespace MSIRiskAnalyzer;
+namespace MSIRiskAnalyzer;
 
 // 개별 CustomAction의 분석 수행 상태
 public enum ActionAnalysisStatus
@@ -35,6 +35,17 @@ public enum VerificationStatus
 
 public sealed class AnalysisResult
 {
+    // 신규 CustomAction 통합 ACL 분석 결과
+    public CustomActionAclAnalysisResult? DetailedAclResult
+        { get; set; }
+
+    // 기존 위험 판정과 신규 분석 근거의 연결 상태
+    public bool DetailedAclAnalysisAttempted { get; set; }
+
+    public bool DetailedAclEvidenceLinked { get; set; }
+
+    public string DetailedAclLinkReason { get; set; } = "";
+
     // MSI 기본 정보
     public string FilePath { get; set; } = "";
     public string ProductName { get; set; } = "";
@@ -99,6 +110,10 @@ public sealed class AnalysisResult
     public string AnalysisStatusReason { get; set; } = "";
 
     public bool PathAnalysisSupported { get; set; }
+
+    // 기존 분석의 안전성 및 존재 확인을 통과한 파일 경로
+    // 실제 MSI 실행 경로가 검증되었다는 의미는 아님
+    public string LegacyValidatedFilePath { get; internal set; } = "";
 
     public string AnalysisLimitation { get; set; } = "";
 

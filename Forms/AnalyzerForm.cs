@@ -1005,6 +1005,8 @@ public class AnalyzerForm : Form
 
                 // 개별 CustomAction 분석 결과 저장
                 var analysisResults = new List<AnalysisResult>();
+                var detailedAclResults =
+                    new List<CustomActionAclAnalysisResult>();
 
                 bool canaryVerified = false;
                 bool verificationAccessRestricted = false;
@@ -1312,24 +1314,122 @@ public class AnalyzerForm : Form
                                 $"Static Path Status: {pathTarget?.PathAnalysis?.StatusText ?? "NOT ANALYZED"}");
 
                             output.AppendLine(
-                                "Estimated Path Used As ACL Target: False");
+                                "Estimated Path Used For Legacy Risk Verdict: False");
+
+                            output.AppendLine(
+                                "Detailed ACL Candidate Inspection: ENABLED");
 
                             output.AppendLine(
                                 "Note: Existing ACL rules remain unchanged.");
 
+                            output.AppendLine(
+                                "Note: Detailed ACL evidence does not change the existing risk verdict.");
+
+                            // 기존 위험 판정에서 지원하지 않는 경로는
+                            // 신규 ACL 분석 근거만 수집하고 위험 집계에는 추가하지 않음
+                            if (!supportedPath)
+                            {
+                                output.AppendLine();
+                                output.AppendLine(
+                                    "[DETAILED ACL LINKAGE]");
+
+                                output.AppendLine(
+                                    "Legacy Risk Analysis Applicable: False");
+
+                                if (pathTarget == null)
+                                {
+                                    output.AppendLine(
+                                        "Detailed ACL Analysis Attempted: False");
+
+                                    output.AppendLine(
+                                        "Reason: 통합 경로 분석 정보가 없습니다.");
+
+                                    output.AppendLine(
+                                        CustomActionAclResultFormatter.Format(null));
+                                }
+                                else
+                                {
+                                    try
+                                    {
+                                        var detailedAcl =
+                                            CustomActionAclAnalyzer.Analyze(
+                                                pathTarget,
+                                                classification.IsElevatedCandidate);
+
+                                        detailedAclResults.Add(detailedAcl);
+
+                                        output.AppendLine(
+                                            "Detailed ACL Analysis Attempted: True");
+
+                                        output.AppendLine(
+                                            "Legacy Risk Verdict Changed: False");
+
+                                        output.AppendLine(
+                                            CustomActionAclResultFormatter.Format(
+                                                detailedAcl));
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        output.AppendLine(
+                                            "Detailed ACL Output: ERROR");
+
+                                        output.AppendLine(
+                                            $"Error Type: {ex.GetType().Name}");
+                                    }
+                                }
+                            }
+
                             if (supportedPath)
                             {
                                 AnalysisResult analysis =
-                                    RiskAnalyzer.AnalyzeStructured(
+                                    RiskAnalyzer.AnalyzeWithDetailedAcl(
                                         dialog.FileName,
                                         product,
                                         version,
-                                        action,
-                                        type,
-                                        target);
+                                        item,
+                                        pathTarget);
 
                                 // 개별 위험 분석 결과 저장
                                 analysisResults.Add(analysis);
+
+                                if (analysis.DetailedAclResult != null)
+                                {
+                                    detailedAclResults.Add(
+                                        analysis.DetailedAclResult);
+                                }
+
+                                // 기존 위험 판정과 신규 ACL 분석 근거 연결 상태 출력
+                                output.AppendLine();
+                                output.AppendLine(
+                                    "[DETAILED ACL LINKAGE]");
+
+                                output.AppendLine(
+                                    "Legacy Risk Analysis Applicable: True");
+
+                                output.AppendLine(
+                                    $"Detailed ACL Analysis Attempted: {analysis.DetailedAclAnalysisAttempted}");
+
+                                output.AppendLine(
+                                    $"Detailed ACL Evidence Linked: {analysis.DetailedAclEvidenceLinked}");
+
+                                output.AppendLine(
+                                    $"Detailed ACL Link Reason: {analysis.DetailedAclLinkReason}");
+
+                                // 신규 출력 오류가 기존 위험 분석에 영향을 주지 않도록 처리
+                                try
+                                {
+                                    output.AppendLine(
+                                        CustomActionAclResultFormatter.Format(
+                                            analysis.DetailedAclResult));
+                                }
+                                catch (Exception ex)
+                                {
+                                    output.AppendLine(
+                                        "Detailed ACL Output: ERROR");
+
+                                    output.AppendLine(
+                                        $"Error Type: {ex.GetType().Name}");
+                                }
 
                                 // 개별 CustomAction의 위험 분석 결과 출력
                                 output.AppendLine();
@@ -1501,6 +1601,21 @@ public class AnalyzerForm : Form
                 // 전체 CustomAction 분석 결과 집계
                 AnalysisSummary analysisSummary =
                     AnalysisSummary.Create(analysisResults);
+
+                // 기존 위험 판정과 독립적으로 세부 ACL 통계 생성
+                string detailedAclSummary =
+                    DetailedAclSummary.Format(
+                        detailedAclResults,
+                        analysisSummary.TotalActions);
+
+                output.AppendLine();
+                output.AppendLine(detailedAclSummary);
+
+                // 공통 분석 제한 사항을 보고서에도 반영
+                reportLimitations +=
+                    Environment.NewLine +
+                    DetailedAclSummary.GetLimitations() +
+                    Environment.NewLine;
 
                 // 집계 결과를 기반으로 종합 위험 등급 표시
                 riskValue.Text = analysisSummary.OverallRisk;
@@ -1682,6 +1797,8 @@ public class AnalyzerForm : Form
                 // 보고서에 실제 분석 수행 통계 반영
                 summary.AppendLine();
                 summary.AppendLine(analysisSummary.ToDisplayText());
+                summary.AppendLine();
+                summary.AppendLine(detailedAclSummary);
 
                 summary.AppendLine();
                 summary.AppendLine(
