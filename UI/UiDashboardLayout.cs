@@ -23,7 +23,7 @@ internal static class UiDashboardLayout
     {
         ArgumentNullException.ThrowIfNull(form);
 
-        if (buttons.Length != 7 ||
+        if (buttons.Length != 8 ||
             actionValues.Length != 6)
         {
             throw new ArgumentException(
@@ -102,7 +102,7 @@ internal static class UiDashboardLayout
                 button.FlatAppearance.BorderSize = 0;
                 button.Cursor = Cursors.Hand;
 
-                bool primary = i == 0 || i == 6;
+                bool primary = i == 0 || i == 6 || i == 7;
 
                 button.BackColor = primary
                     ? UiTheme.Primary
