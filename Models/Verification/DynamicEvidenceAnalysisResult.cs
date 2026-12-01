@@ -44,6 +44,19 @@ public sealed class DynamicPolicyComparisonResult
 // 통합 증거 분석 결과
 public sealed class DynamicEvidenceAnalysisResult
 {
+    // 별도로 수행한 파일 무결성 분석 결과
+    public EvidenceIntegritySessionResult? FileIntegritySession
+        { get; internal set; }
+
+    public bool FileIntegrityAnalysisAttached =>
+        FileIntegritySession != null;
+
+    public bool BaselineFileContentsMatched =>
+        FileIntegritySession?.AllBaselineContentsMatched == true;
+
+    public bool FileContentChangesDetected =>
+        FileIntegritySession?.ContentChangesDetected == true;
+
     public DynamicIntegratedAnalysisStatus Status
         { get; internal set; }
 

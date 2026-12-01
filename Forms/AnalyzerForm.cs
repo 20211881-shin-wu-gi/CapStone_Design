@@ -35,6 +35,9 @@ public class AnalyzerForm : Form
     private readonly TextBox resultBox;
     private string selectedMsiPath = "";
 
+    // 마지막 통합 증거 분석 결과
+    private DynamicEvidenceAnalysisResult? latestDynamicEvidence;
+
     // 마지막으로 완료된 MSI 분석 보고서 데이터
     private string reportSummary = "";
     private string reportEvidence = "";
@@ -43,6 +46,8 @@ public class AnalyzerForm : Form
 
     // 분석 완료 여부
     private bool reportReady = false;
+
+    private string latestIntegrityReport = "";
 
     // 보고서 저장 버튼
     private readonly Button reportButton;
@@ -86,6 +91,51 @@ public class AnalyzerForm : Form
         header.Controls.Add(title);
         header.Controls.Add(subTitle);
         Controls.Add(header);
+
+        // 독립적인 증거 파일 무결성 검사 창
+        var integrityButton = new Button
+        {
+            Text = "증거 무결성 검사",
+            Location = new Point(530, 15),
+            Size = new Size(185, 43),
+            BackColor = Color.FromArgb(51, 65, 85),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Malgun Gothic", 10)
+        };
+
+        integrityButton.FlatAppearance.BorderSize = 0;
+
+        integrityButton.Click += (_, _) =>
+        {
+            using var integrityForm =
+                new EvidenceIntegrityForm(selectedMsiPath);
+
+            integrityForm.ShowDialog(this);
+
+            var integrityResult = integrityForm.LatestResult;
+
+            if (integrityResult != null &&
+                reportReady &&
+                latestDynamicEvidence != null &&
+                integrityForm.MatchesMsiPath(selectedMsiPath))
+            {
+                DynamicEvidenceIntegrityLinker.Attach(
+                    latestDynamicEvidence,
+                    integrityResult);
+
+                // 기존 보고서와 별도로 무결성 결과 보관
+                latestIntegrityReport =
+                    EvidenceIntegrityFormatter.Format(
+                        integrityResult);
+
+                resultBox.AppendText(
+                    Environment.NewLine +
+                    latestIntegrityReport);
+            }
+        };
+
+        header.Controls.Add(integrityButton);
 
 
         // 독립적인 파일 접근 권한 검사 버튼
@@ -320,7 +370,7 @@ public class AnalyzerForm : Form
                 ReportExporter.ExportHtml(
                     dialog.FileName,
                     reportSummary,
-                    reportEvidence,
+                    reportEvidence + Environment.NewLine + latestIntegrityReport,
                     reportLimitations);
             }
             else if (extension == ".txt")
@@ -328,7 +378,7 @@ public class AnalyzerForm : Form
                 ReportExporter.ExportText(
                     dialog.FileName,
                     reportSummary,
-                    reportEvidence,
+                    reportEvidence + Environment.NewLine + latestIntegrityReport,
                     reportLimitations);
             }
             else
@@ -469,6 +519,8 @@ public class AnalyzerForm : Form
         selectedMsiPath = dialog.FileName;
         // 이전 MSI 분석 보고서 초기화
         reportReady = false;
+        latestDynamicEvidence = null;
+        latestIntegrityReport = "";
         reportSummary = "";
         reportEvidence = "";
         reportLimitations = "";
@@ -1848,6 +1900,10 @@ public class AnalyzerForm : Form
                         DynamicEvidenceAnalysisEngine.Analyze(
                             dynamicEvidence);
 
+                    // 새로운 MSI 분석에는 이전 무결성 결과를 재사용하지 않음
+                    latestDynamicEvidence = integrated;
+                    latestIntegrityReport = "";
+
                     dynamicSummary =
                         DynamicEvidenceResultFormatter.FormatSummary(
                             integrated);
@@ -1977,6 +2033,8 @@ public class AnalyzerForm : Form
 
             // 오류 발생 시 보고서 저장 차단
             reportReady = false;
+            latestDynamicEvidence = null;
+            latestIntegrityReport = "";
             reportButton.Enabled = false;
 
             // 미완료 분석 및 이전 보고서 데이터 초기화
