@@ -137,6 +137,50 @@ public class AnalyzerForm : Form
 
         header.Controls.Add(integrityButton);
 
+        // 기존 헤더 버튼과 겹치지 않는 추가 분석 메뉴
+        var comparisonMenu = new ContextMenuStrip();
+
+        var comparisonItem =
+            new ToolStripMenuItem("설치·복구 비교 분석");
+
+        comparisonItem.Click += (_, _) =>
+        {
+            using var comparisonForm =
+                new MsiExecutionComparisonForm(
+                    selectedMsiPath);
+
+            comparisonForm.ShowDialog(this);
+        };
+
+        comparisonMenu.Items.Add(comparisonItem);
+
+        // 기존 제목 영역에서 추가 분석 메뉴 제공
+        var additionalAnalysisButton = new Button
+        {
+            Text = "추가 분석 ▼",
+            Location = new Point(365, 44),
+            Size = new Size(145, 28),
+            BackColor = Color.FromArgb(51, 65, 85),
+            ForeColor = Color.White,
+            FlatStyle = FlatStyle.Flat,
+            Font = new Font("Malgun Gothic", 9)
+        };
+
+        additionalAnalysisButton.FlatAppearance.BorderSize = 0;
+
+        additionalAnalysisButton.Click += (_, _) =>
+        {
+            comparisonMenu.Show(
+                additionalAnalysisButton,
+                new Point(0, additionalAnalysisButton.Height));
+        };
+
+        additionalAnalysisButton.Disposed += (_, _) =>
+            comparisonMenu.Dispose();
+
+        header.Controls.Add(additionalAnalysisButton);
+        additionalAnalysisButton.BringToFront();
+
 
         // 독립적인 파일 접근 권한 검사 버튼
         var effectiveAccessButton = new Button
