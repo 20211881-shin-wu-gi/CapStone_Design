@@ -38,6 +38,9 @@ public class AnalyzerForm : Form
     // 마지막 통합 증거 분석 결과
     private DynamicEvidenceAnalysisResult? latestDynamicEvidence;
 
+    // 마지막 MSI 분석에 대한 통합 위험 판정 결과
+    private IntegratedRiskAnalysisResult? latestIntegratedRisk;
+
     // 마지막으로 완료된 MSI 분석 보고서 데이터
     private string reportSummary = "";
     private string reportEvidence = "";
@@ -167,6 +170,31 @@ public class AnalyzerForm : Form
         };
 
         comparisonMenu.Items.Add(multiComparisonItem);
+
+        var integratedRiskItem =
+            new ToolStripMenuItem("통합 위험 판정");
+
+        integratedRiskItem.Click += (_, _) =>
+        {
+            if (!reportReady || latestIntegratedRisk == null)
+            {
+                MessageBox.Show(
+                    this,
+                    "통합 위험 판정이 포함된 MSI 분석을 먼저 완료해 주세요.",
+                    "통합 위험 판정",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+
+                return;
+            }
+
+            using var riskForm =
+                new IntegratedRiskForm(latestIntegratedRisk);
+
+            riskForm.ShowDialog(this);
+        };
+
+        comparisonMenu.Items.Add(integratedRiskItem);
 
         // 기존 제목 영역에서 추가 분석 메뉴 제공
         var additionalAnalysisButton = new Button
@@ -578,6 +606,7 @@ public class AnalyzerForm : Form
         // 이전 MSI 분석 보고서 초기화
         reportReady = false;
         latestDynamicEvidence = null;
+        latestIntegratedRisk = null;
         latestIntegrityReport = "";
         reportSummary = "";
         reportEvidence = "";
@@ -1115,6 +1144,10 @@ public class AnalyzerForm : Form
 
                 // 개별 CustomAction 분석 결과 저장
                 var analysisResults = new List<AnalysisResult>();
+
+                // 확인된 CustomAction 목록의 분석 범위
+                int integratedExpectedActionCount = 0;
+                bool integratedInventoryRead = tableStatus == 2;
                 var dynamicEvidence = new List<DynamicEvidenceInfo>();
                 var detailedAclResults =
                     new List<CustomActionAclAnalysisResult>();
@@ -1135,6 +1168,9 @@ public class AnalyzerForm : Form
                     // 별도 분석 모듈을 이용하여 CustomAction 정보 추출
                     List<CustomActionInfo> actions =
                         CustomActionAnalyzer.Read(database);
+
+                    integratedExpectedActionCount = actions.Count;
+                    integratedInventoryRead = true;
 
                     
                     foreach (CustomActionInfo item in actions)
@@ -2043,6 +2079,57 @@ public class AnalyzerForm : Form
                 summary.AppendLine("[Dynamic Evidence Summary]");
                 summary.AppendLine(dynamicSummary);
 
+                // 기존 분석 증거를 재사용하여 통합 위험 판정 수행
+                // 신규 판정 실패가 기존 분석 결과를 변경하지 않도록 분리
+                try
+                {
+                    bool inventoryComplete =
+                        integratedInventoryRead &&
+                        integratedExpectedActionCount ==
+                            analysisResults.Count;
+
+                    var integratedResult =
+                        IntegratedRiskAnalysisEngine.Analyze(
+                            dialog.FileName,
+                            product,
+                            version,
+                            GetProperty(database, "ProductCode"),
+                            analysisResults,
+                            inventoryComplete,
+                            latestDynamicEvidence);
+
+                    string integratedSummary =
+                        IntegratedRiskFormatter.FormatSummary(
+                            integratedResult);
+
+                    string integratedDetail =
+                        IntegratedRiskFormatter.Format(
+                            integratedResult);
+
+                    summary.AppendLine();
+                    summary.AppendLine(integratedSummary);
+
+                    output.AppendLine();
+                    output.AppendLine(integratedDetail);
+
+                    latestIntegratedRisk = integratedResult;
+                }
+                catch (Exception ex)
+                {
+                    latestIntegratedRisk = null;
+
+                    output.AppendLine();
+                    output.AppendLine(
+                        "Integrated Risk Analysis: UNAVAILABLE");
+
+                    output.AppendLine(
+                        $"Error Type: {ex.GetType().Name}");
+
+                    reportLimitations +=
+                        Environment.NewLine +
+                        "- 통합 위험 판정을 완료하지 못했습니다.";
+                }
+
                 reportSummary = summary.ToString();
                 reportEvidence = output.ToString();
 
@@ -2092,6 +2179,7 @@ public class AnalyzerForm : Form
             // 오류 발생 시 보고서 저장 차단
             reportReady = false;
             latestDynamicEvidence = null;
+            latestIntegratedRisk = null;
             latestIntegrityReport = "";
             reportButton.Enabled = false;
 
