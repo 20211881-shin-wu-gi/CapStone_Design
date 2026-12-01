@@ -154,6 +154,20 @@ public class AnalyzerForm : Form
 
         comparisonMenu.Items.Add(comparisonItem);
 
+        // 독립적인 다중 MSI 비교 분석 메뉴
+        var multiComparisonItem =
+            new ToolStripMenuItem("다중 MSI 비교 분석");
+
+        multiComparisonItem.Click += (_, _) =>
+        {
+            using var multiForm =
+                new MsiMultiAnalysisForm(selectedMsiPath);
+
+            multiForm.ShowDialog(this);
+        };
+
+        comparisonMenu.Items.Add(multiComparisonItem);
+
         // 기존 제목 영역에서 추가 분석 메뉴 제공
         var additionalAnalysisButton = new Button
         {
