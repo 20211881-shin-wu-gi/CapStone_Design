@@ -82,24 +82,41 @@ public static class CustomActionAclTargetSelector
             return results;
         }
 
-        // 유효하지 않은 경로 분석 결과는 사용하지 않음
+        // 기본 분석 상태가 유효한 경우만 후보를 선정
         if (target.AnalysisStatus !=
-                CustomActionTargetAnalysisStatus.Analyzed ||
-            pathInfo.Status == CustomActionPathStatus.Invalid ||
-            pathInfo.Status == CustomActionPathStatus.Unsupported ||
-            pathInfo.Status == CustomActionPathStatus.NotApplicable ||
-            pathInfo.Status == CustomActionPathStatus.NotAnalyzed)
+            CustomActionTargetAnalysisStatus.Analyzed)
         {
             return results;
         }
 
-        // 예상 실행 파일
-        AddCandidate(
-            results,
-            target.ActionName,
-            pathInfo.EstimatedExecutionPath,
-            CustomActionAclTargetRole.ExecutionFile,
-            AclObjectKind.File);
+        // Stage17_6_2_FileDllSource
+        // Type 17 DLL은 File 테이블 기반 경로를 독립적으로 평가
+        bool isFileBasedDll =
+            target.BaseType == 17 &&
+            !string.IsNullOrWhiteSpace(
+                target.EstimatedSourceFilePath);
+
+        bool pathAnalysisUsable =
+            pathInfo.Status != CustomActionPathStatus.Invalid &&
+            pathInfo.Status != CustomActionPathStatus.Unsupported &&
+            pathInfo.Status != CustomActionPathStatus.NotApplicable &&
+            pathInfo.Status != CustomActionPathStatus.NotAnalyzed;
+
+        if (!pathAnalysisUsable && !isFileBasedDll)
+        {
+            return results;
+        }
+
+        // 유효한 통합 경로가 있는 경우 예상 실행 파일 분석
+        if (pathAnalysisUsable)
+        {
+            AddCandidate(
+                results,
+                target.ActionName,
+                pathInfo.EstimatedExecutionPath,
+                CustomActionAclTargetRole.ExecutionFile,
+                AclObjectKind.File);
+        }
 
         // File 테이블 기반 실행 리소스
         AddCandidate(
@@ -109,23 +126,25 @@ public static class CustomActionAclTargetSelector
             CustomActionAclTargetRole.SourceFile,
             AclObjectKind.File);
 
-        // 예상 작업 디렉터리
-        AddCandidate(
-            results,
-            target.ActionName,
-            pathInfo.EstimatedWorkingDirectory,
-            CustomActionAclTargetRole.WorkingDirectory,
-            AclObjectKind.Directory);
-
-        // 명령줄 참조 경로는 객체 유형을 확정하지 않음
-        foreach (var resource in pathInfo.ReferencedResources)
+        if (pathAnalysisUsable)
         {
             AddCandidate(
                 results,
                 target.ActionName,
-                resource.OriginalValue,
-                CustomActionAclTargetRole.ReferencedResource,
-                null);
+                pathInfo.EstimatedWorkingDirectory,
+                CustomActionAclTargetRole.WorkingDirectory,
+                AclObjectKind.Directory);
+
+            // 명령줄 참조 경로는 객체 유형을 확정하지 않음
+            foreach (var resource in pathInfo.ReferencedResources)
+            {
+                AddCandidate(
+                    results,
+                    target.ActionName,
+                    resource.OriginalValue,
+                    CustomActionAclTargetRole.ReferencedResource,
+                    null);
+            }
         }
 
         return results;

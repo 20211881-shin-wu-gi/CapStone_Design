@@ -56,6 +56,10 @@ public static class IntegratedRiskDetailedAclEvaluator
             return;
         }
 
+        AppendSupplementalAclSummary(action, result);
+        AppendSupplementalResourceEvidence(action, result);
+
+
         string expectedPath = action.LegacyValidatedFilePath;
 
         if (!action.PathAnalysisSupported ||
@@ -159,6 +163,191 @@ public static class IntegratedRiskDetailedAclEvaluator
         }
 
         EvaluateAccess(result, target, expectedPath);
+    }
+
+
+    // 추정 경로의 ACL 결과를 실제 실행 증거와 분리
+    private static void AppendSupplementalAclSummary(
+        AnalysisResult action,
+        IntegratedRiskActionResult result)
+    {
+        var detailed = action.DetailedAclResult;
+
+        if (detailed == null ||
+            !action.DetailedAclEvidenceLinked ||
+            !action.DetailedAclAnalysisAttempted ||
+            detailed.ModificationReported ||
+            detailed.RiskVerdictChangeReported ||
+            detailed.ContainsSensitiveReference ||
+            detailed.Targets.Count > MaxTargets)
+        {
+            return;
+        }
+
+        var targets = detailed.Targets
+            .Where(x => x != null)
+            .ToList();
+
+        if (targets.Count == 0)
+        {
+            return;
+        }
+
+        // 기존 검증 경로와 신규 분석 대상을 구분
+        var supplemental = targets.Where(x =>
+            !action.PathAnalysisSupported ||
+            IntegratedRiskIdentityMatcher.ComparePath(
+                action.LegacyValidatedFilePath,
+                x.InspectedPath) !=
+                    IntegratedRiskEvidenceStatus.Satisfied)
+            .ToList();
+
+        if (supplemental.Count == 0)
+        {
+            return;
+        }
+
+        int completed = supplemental.Count(x =>
+            x.Status ==
+                CustomActionAclInspectionStatus.Completed);
+
+        int partial = supplemental.Count(x =>
+            x.Status ==
+                CustomActionAclInspectionStatus.Partial);
+
+        int notFound = supplemental.Count(x =>
+            x.Status ==
+                CustomActionAclInspectionStatus.NotFound);
+
+        int restricted = supplemental.Count(x =>
+            x.Status ==
+                CustomActionAclInspectionStatus.AccessRestricted);
+
+        int staticAcl = supplemental.Count(x =>
+            x.StaticAclAnalysisPerformed &&
+            x.PermissionResult != null);
+
+        int effectiveAccess = supplemental.Count(x =>
+            x.EffectiveAccessAnalysisPerformed &&
+            x.EffectiveAccessResult != null);
+
+        // 기존 위험 판정 조건에는 영향을 주지 않는 보조 정보
+        result.Limitations.Add(
+            $"[SUPPLEMENTAL ACL] Targets={supplemental.Count}, " +
+            $"Completed={completed}, Partial={partial}, " +
+            $"NotFound={notFound}, Restricted={restricted}, " +
+            $"StaticAcl={staticAcl}, " +
+            $"EffectiveAccess={effectiveAccess}");
+
+        result.Limitations.Add(
+            "신규 실행 리소스의 ACL 분석 결과입니다. " +
+            "실제 실행 대상과의 동일성 및 권한상승은 " +
+            "별도의 실행 증거가 필요합니다.");
+    }
+
+
+    // 신규 실행 리소스의 ACL 관측을 보조 증거로 연결
+    private static void AppendSupplementalResourceEvidence(
+        AnalysisResult action,
+        IntegratedRiskActionResult result)
+    {
+        var detailed = action.DetailedAclResult;
+
+        if (detailed == null ||
+            !action.DetailedAclEvidenceLinked ||
+            !action.DetailedAclAnalysisAttempted ||
+            detailed.ContainsSensitiveReference ||
+            detailed.ModificationReported ||
+            detailed.RiskVerdictChangeReported ||
+            detailed.Targets.Count > MaxTargets)
+        {
+            return;
+        }
+
+        // 동일 경로와 동일 관측 상태의 중복 등록 방지
+        var seen = new System.Collections.Generic.HashSet<string>(
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (var target in detailed.Targets)
+        {
+            if (target == null)
+            {
+                continue;
+            }
+
+            // 기존 검증 대상은 기존 증거 평가기에 맡김
+            if (action.PathAnalysisSupported &&
+                IntegratedRiskIdentityMatcher.ComparePath(
+                    action.LegacyValidatedFilePath,
+                    target.InspectedPath) ==
+                    IntegratedRiskEvidenceStatus.Satisfied)
+            {
+                continue;
+            }
+
+            // 실제 검사 경로가 없는 대상은 개별 증거에서 제외
+            if (string.IsNullOrWhiteSpace(target.InspectedPath))
+            {
+                continue;
+            }
+
+            if (!IntegratedRiskIdentityMatcher.TryNormalizePath(
+                    target.InspectedPath,
+                    out var normalizedPath))
+            {
+                continue;
+            }
+
+            string key = normalizedPath + "|" + target.Status;
+
+            if (!seen.Add(key))
+            {
+                continue;
+            }
+
+            bool staticAcl =
+                target.StaticAclAnalysisPerformed &&
+                target.PermissionResult != null;
+
+            bool effectiveAccess =
+                target.EffectiveAccessAnalysisPerformed &&
+                target.EffectiveAccessResult != null;
+
+            // 실제 실행 대상과의 동일성이 입증되지 않았으므로
+            // 위험 판정의 필수 증거로 사용하지 않음
+            result.Evidence.Add(new IntegratedRiskEvidence
+            {
+                Kind =
+                    IntegratedRiskEvidenceKind.SupplementalResourceAcl,
+
+                Source =
+                    IntegratedRiskEvidenceSource.AclAnalysis,
+
+                Status =
+                    IntegratedRiskEvidenceStatus.InsufficientEvidence,
+
+                Reason =
+                    $"보조 ACL 관측: Inspection={target.Status}, " +
+                    $"StaticAcl={staticAcl}, " +
+                    $"EffectiveAccess={effectiveAccess}. " +
+                    "실제 고권한 실행 대상과의 동일성은 미검증 상태입니다.",
+
+                MsiPath = result.MsiPath,
+                ProductCode = result.ProductCode,
+                ActionName = result.ActionName,
+                TargetPath = normalizedPath,
+
+                SourceReference = "SupplementalResourceAcl",
+
+                PackageIdentityLinked = false,
+                ActionIdentityLinked = false,
+                TargetIdentityLinked = false,
+
+                IsEstimatedPath = true,
+                IsHistoricalEvidence = false,
+                IsRequired = false
+            });
+        }
     }
 
     private static void EvaluateAccess(

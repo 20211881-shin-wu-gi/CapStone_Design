@@ -24,7 +24,9 @@ public static class CustomActionTargetAnalyzer
             OriginalTarget = action.Target ?? "",
 
             RuntimeExecutionVerified = false,
-            SourceReferenceVerified = false,
+            SourceReferenceVerified =
+                MsiBinaryAnalyzer.UsesBinary(action.Type) &&
+                action.BinaryReference?.ReferenceVerified == true,
 
             AnalysisLimitation =
                 "Source 및 Target의 정적 의미만 분석합니다. " +

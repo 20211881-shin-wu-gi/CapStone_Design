@@ -16,6 +16,12 @@ public sealed class CustomActionSequenceInfo
 // MSI CustomAction 정보를 저장하는 데이터 모델
 public sealed class CustomActionInfo
 {
+    public List<CustomActionPropertyLinkInfo> PropertyLinks
+        { get; set; } = new();
+
+    // Binary 테이블 참조 분석 결과
+    public MsiBinaryReferenceResult? BinaryReference { get; set; }
+
     public string Action { get; set; } = "";
 
     public int Type { get; set; }
@@ -88,8 +94,13 @@ public static class CustomActionAnalyzer
         }
 
         // 개별 CustomAction의 실행 시퀀스 정보 연결
+        var binaryInventory = MsiBinaryAnalyzer.Read(database);
+
         foreach (CustomActionInfo action in actions)
         {
+            action.BinaryReference = MsiBinaryAnalyzer.Analyze(
+                action, binaryInventory);
+
             action.SequenceEntries = ReadSequenceEntries(
                 database,
                 action.Action,
@@ -101,6 +112,7 @@ public static class CustomActionAnalyzer
             )?.Condition ?? "(not found)";
         }
 
+        CustomActionPropertyLinkAnalyzer.Attach(actions);
         return actions;
     }
 

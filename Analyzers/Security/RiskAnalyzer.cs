@@ -52,6 +52,8 @@ public static class RiskAnalyzer
             action.Action,
             action.Type,
             action.Target);
+        // MSI Binary 정적 분석 결과 전달
+        result.BinaryReference = action.BinaryReference;
 
         // 세부 경로 분석 정보가 없는 경우 기존 결과만 반환
         if (targetInfo == null)
@@ -179,7 +181,7 @@ public static class RiskAnalyzer
         int actionType,
         string target)
     {
-        
+
         var actionInfo = new CustomActionInfo
         {
             Action = actionName,
@@ -195,7 +197,9 @@ public static class RiskAnalyzer
 
         var result = new AnalysisResult
         {
-            FilePath = filePath,
+
+            // CustomAction Binary 정적 분석 결과 전달
+            BinaryReference = actionInfo.BinaryReference,FilePath = filePath,
             ProductName = productName,
             ProductVersion = productVersion,
 
@@ -429,7 +433,7 @@ public static class RiskAnalyzer
 
         // 기존 분석에서 확인한 경로를 보조 ACL 근거로 보존
         result.LegacyValidatedFilePath = scriptPath;
-        
+
         // 대상 스크립트 파일의 ACL 검사
         AclCheck fileAcl = CheckAcl(
             scriptPath, false, output);
@@ -482,7 +486,7 @@ public static class RiskAnalyzer
                 "현재 지원하는 파일 및 디렉터리 ACL 분석을 완료했습니다.";
         }
 
-        
+
         // 대상 파일 ACL 상태와 전체 경로 위험 상태를 분리
         result.Acl = fileWritable
             ? AclStatus.Detected
@@ -576,7 +580,7 @@ public static class RiskAnalyzer
             output.AppendLine("POTENTIAL does not confirm unauthorized privilege escalation.");
             output.AppendLine("Actual execution conditions require separate verification.");
         }
-        
+
         else if (directoryReview)
         {
             output.AppendLine(
@@ -632,8 +636,8 @@ public static class RiskAnalyzer
             output.AppendLine("This does not guarantee that the MSI is secure.");
         }
 
-        
-        
+
+
         // 기존 ACL 기반 위험 판정 보존
         result.AclBasedRisk = result.Risk;
 
@@ -761,8 +765,8 @@ public static class RiskAnalyzer
         return AclCheck.NotWritable;
     }
 
-    
-    
+
+
     // Generic 권한을 Windows 파일 시스템의 개별 권한으로 변환
     private static FileSystemRights MapGenericRights(
         FileSystemRights originalRights)
@@ -789,8 +793,8 @@ public static class RiskAnalyzer
         return (FileSystemRights)unchecked((int)mappedRights);
     }
 
-    
-    
+
+
     // 파일 및 디렉터리의 세부 ACL 권한과 Generic 권한 검사
     private static AclCheck CheckAcl(
         string path, bool directory, StringBuilder output)
@@ -826,7 +830,7 @@ public static class RiskAnalyzer
                 if (Array.IndexOf(BroadGroupSids, sid) < 0)
                     continue;
 
-                
+
                 // 상속 전용 규칙은 현재 객체에 직접 적용되지 않음
                 if ((rule.PropagationFlags &
                      PropagationFlags.InheritOnly) != 0)

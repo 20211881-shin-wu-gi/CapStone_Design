@@ -35,6 +35,9 @@ public enum VerificationStatus
 
 public sealed class AnalysisResult
 {
+    // CustomAction Binary 정적 분석 결과
+    public MsiBinaryReferenceResult? BinaryReference { get; set; }
+
     // 신규 CustomAction 통합 ACL 분석 결과
     public CustomActionAclAnalysisResult? DetailedAclResult
         { get; set; }

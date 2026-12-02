@@ -10,6 +10,27 @@ public static class DynamicEvidenceAdapter
         return $"{source}:{Guid.NewGuid():N}";
     }
 
+    // MSI 파일에서 유효한 ProductCode를 읽기
+    private static string ReadProductCode(string? msiPath)
+    {
+        if (string.IsNullOrWhiteSpace(msiPath) ||
+            !System.IO.File.Exists(msiPath))
+            return "";
+
+        try
+        {
+            string value = MsiIdentityReader.GetProductCode(msiPath);
+
+            return Guid.TryParse(value, out Guid productCode) &&
+                   productCode != Guid.Empty
+                ? productCode.ToString("D").ToUpperInvariant()
+                : "";
+        }
+        catch
+        {
+            return "";
+        }
+    }
     private static Guid? ParseGuid(string? value)
     {
         return Guid.TryParse(value, out Guid guid) &&
@@ -79,6 +100,7 @@ public static class DynamicEvidenceAdapter
                 $"기존 위험 판정: {source.Risk}",
 
             MsiPath = source.FilePath,
+            ProductCode = ReadProductCode(source.FilePath),
 
             ActionName = source.ActionName,
 
@@ -153,6 +175,7 @@ public static class DynamicEvidenceAdapter
                 $"정적 ACL 분석 수행: {source.StaticAclAnalysisPerformed}",
 
             MsiPath = msiPath,
+            ProductCode = ReadProductCode(msiPath),
 
             ActionName = actionName,
 
@@ -235,6 +258,7 @@ public static class DynamicEvidenceAdapter
                 $"쓰기: {source.WriteAccess}",
 
             MsiPath = msiPath,
+            ProductCode = ReadProductCode(msiPath),
 
             ActionName = actionName,
 
@@ -295,6 +319,7 @@ public static class DynamicEvidenceAdapter
 
             // 선택한 MSI가 아니라 로그에 기록된 경로 사용
             MsiPath = source.ProductPath,
+            ProductCode = ReadProductCode(source.ProductPath),
 
             IsHistoricalEvidence = true,
 
@@ -309,6 +334,9 @@ public static class DynamicEvidenceAdapter
 
         evidence.Limitations.Add(
             "로그에 기록된 경로는 MSI 파일 무결성을 보장하지 않습니다.");
+
+        evidence.Limitations.Add(
+            "ProductCode는 현재 경로의 MSI 파일에서 읽었으며 과거 실행 당시 패키지와의 동일성을 보장하지 않습니다.");
 
         return evidence;
     }

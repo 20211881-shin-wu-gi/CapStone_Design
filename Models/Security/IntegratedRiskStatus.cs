@@ -81,7 +81,10 @@ public enum IntegratedRiskEvidenceKind
     ProcessCorrelation,
     EvidenceIntegrity,
     InstallRepairComparison,
-    EvidenceConflict
+    EvidenceConflict,
+    SupplementalResourceAcl,
+    MsiBinaryReference,
+    MsiBinaryContent
 }
 
 // 증거가 수집된 분석 모듈

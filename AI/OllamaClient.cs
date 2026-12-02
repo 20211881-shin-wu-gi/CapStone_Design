@@ -7,31 +7,38 @@ namespace MSIRiskAnalyzer;
 
 public sealed class OllamaClient : IDisposable
 {
-    // 현재 단계에서는 호스트 로컬 API만 허용
+    // 일반 Windows PC의 로컬 Ollama API만 허용
     private static Uri ResolveChatEndpoint()
     {
-        // 환경변수가 없으면 기존 로컬 API 주소 사용
-        var configuredUrl = Environment.GetEnvironmentVariable(
+        // 환경변수가 없으면 기본 로컬 API 주소 사용
+        string? configuredUrl = Environment.GetEnvironmentVariable(
             "MSI_ANALYZER_OLLAMA_URL");
 
-        if (string.IsNullOrWhiteSpace(configuredUrl))
+        string url = string.IsNullOrWhiteSpace(configuredUrl)
+            ? "http://127.0.0.1:11434/api/chat"
+            : configuredUrl.Trim();
+
+        // 로컬 루프백 주소만 허용하여 외부 서버로의 전송 방지
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? endpoint) ||
+            endpoint is null ||
+            !string.Equals(
+                endpoint.Scheme,
+                Uri.UriSchemeHttp,
+                StringComparison.OrdinalIgnoreCase) ||
+            !endpoint.IsLoopback ||
+            !string.Equals(
+                endpoint.AbsolutePath,
+                "/api/chat",
+                StringComparison.Ordinal) ||
+            !string.IsNullOrEmpty(endpoint.UserInfo) ||
+            !string.IsNullOrEmpty(endpoint.Query) ||
+            !string.IsNullOrEmpty(endpoint.Fragment))
         {
-            return new Uri(
-                "http://127.0.0.1:11434/api/chat");
+            throw new ArgumentException(
+                "Ollama API는 로컬 루프백 주소의 /api/chat 경로만 사용할 수 있습니다.");
         }
 
-        // 호스트 PC와 VirtualBox 실험 환경만 허용
-        var url = configuredUrl.Trim();
-
-        if (url == "http://127.0.0.1:11434/api/chat" ||
-            url == "http://10.0.2.2:11434/api/chat")
-        {
-            return new Uri(url);
-        }
-
-        // 허용되지 않은 외부 API 주소 차단
-        throw new ArgumentException(
-            "허용되지 않은 Ollama API 주소입니다.");
+        return endpoint;
     }
 
     private const int MaxRequestBytes = 256 * 1024;

@@ -1,0 +1,53 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Binary Runtime System Lab"
+    Manufacturer="MSI Security Lab"
+    Version="1.0.0"
+    UpgradeCode="D8C41F20-73D9-4A5B-9B2C-4A8E17D62031"
+    Scope="perMachine">
+
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="BinaryRuntimeSystemLab">
+
+        <Component Id="RuntimeComponent" Guid="*">
+
+          <File
+            Id="BinaryCanaryFile"
+            Source="BinaryCanary.dll"
+            KeyPath="yes" />
+
+          <File
+            Id="RunBinaryCanaryScript"
+            Source="RunBinaryCanary.ps1" />
+
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="Binary Runtime System Lab">
+      <ComponentRef Id="RuntimeComponent" />
+    </Feature>
+
+    <Binary
+      Id="BinaryCanaryPayload"
+      SourceFile="BinaryCanary.dll" />
+
+    <CustomAction
+      Id="RunBinaryCanary"
+      Directory="SystemFolder"
+      ExeCommand='&quot;[SystemFolder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -NonInteractive -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]RunBinaryCanary.ps1&quot; -DllPath &quot;[INSTALLFOLDER]BinaryCanary.dll&quot; -EvidencePath &quot;C:\ProgramData\BinaryRuntimeLab\system-runtime-evidence.json&quot;'
+      Execute="deferred"
+      Impersonate="no"
+      Return="check" />
+
+    <InstallExecuteSequence>
+      <Custom
+        Action="RunBinaryCanary"
+        After="InstallFiles"
+        Condition='NOT REMOVE~="ALL"' />
+    </InstallExecuteSequence>
+
+  </Package>
+</Wix>

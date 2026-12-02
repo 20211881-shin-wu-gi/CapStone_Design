@@ -51,6 +51,7 @@ public sealed class IntegratedRiskAnalysisResult
     public bool ActionLimitReached { get; internal set; }
 
     public bool EvidenceLimitReached { get; internal set; }
+    public bool ComparisonLimitReached { get; internal set; }
 
     public bool ActionInventoryComplete { get; internal set; }
 
@@ -67,6 +68,10 @@ public sealed class IntegratedRiskAnalysisResult
     public int CompletedActionCount =>
         Actions.Count(x =>
             x.AnalysisStatus == IntegratedRiskAnalysisStatus.Completed);
+
+    // 정적 분석이 완료된 Action 수
+    public int StaticAnalysisCompletedActionCount =>
+        Actions.Count(x => x.StaticAnalysisCompleted);
 
     public int PartialActionCount =>
         Actions.Count(x =>
@@ -119,7 +124,8 @@ public sealed class IntegratedRiskAnalysisResult
         InvalidInputCount == 0 &&
         DuplicateInputCount == 0 &&
         !ActionLimitReached &&
-        !EvidenceLimitReached;
+        !EvidenceLimitReached &&
+        !ComparisonLimitReached;
 
     // 통합 위험 판정은 취약점 악용 성공의 확정 증거가 아님
     public bool UnauthorizedPrivilegeEscalationVerified => false;

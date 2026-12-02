@@ -64,10 +64,10 @@ public static class MsiExecutionExtendedAnalyzer
 
         // 두 시간 범위의 관측 결과를 독립적으로 수집
         result.InstallSysmon =
-            CollectObservation(installWindow!);
+            CollectObservation(installWindow!, msiPath, installLogPath);
 
         result.RepairSysmon =
-            CollectObservation(repairWindow!);
+            CollectObservation(repairWindow!, msiPath, repairLogPath);
 
         CompareSysmon(result);
 
@@ -243,8 +243,7 @@ public static class MsiExecutionExtendedAnalyzer
 
     // 지정 시간 범위의 프로세스 생성 이벤트만 수집
     private static MsiExecutionSysmonObservation
-        CollectObservation(
-            MsiExecutionObservationWindow window)
+        CollectObservation(MsiExecutionObservationWindow window, string? msiPath, string? msiLogPath)
     {
         var result = new MsiExecutionSysmonObservation
         {
@@ -262,6 +261,7 @@ public static class MsiExecutionExtendedAnalyzer
 
             options.EventIds.Clear();
             options.EventIds.Add(1);
+            options.EventIds.Add(7);
 
             var collection =
                 SysmonEventCollector.Collect(options);
@@ -356,6 +356,12 @@ public static class MsiExecutionExtendedAnalyzer
                 accounts.OrderBy(
                     x => x,
                     StringComparer.OrdinalIgnoreCase));
+            // MSI Binary DLL의 런타임 증거 연결
+            CollectBinaryRuntimeEvidence(
+                msiPath,
+                msiLogPath,
+                collection,
+                result);
 
             return result;
         }
@@ -383,6 +389,236 @@ public static class MsiExecutionExtendedAnalyzer
     }
 
     // 조회 범위별 관측 개수 비교
+
+    // MSI Binary DLL과 Sysmon 런타임 이벤트 연결
+    private static void CollectBinaryRuntimeEvidence(
+        string? msiPath,
+        string? msiLogPath,
+        SysmonCollectionResult collection,
+        MsiExecutionSysmonObservation observation)
+    {
+        if (string.IsNullOrWhiteSpace(msiPath) ||
+            !System.IO.File.Exists(msiPath))
+        {
+            observation.Limitations.Add(
+                "MSI Binary 런타임 분석에 필요한 패키지 경로가 없습니다.");
+            return;
+        }
+
+        System.IntPtr database = System.IntPtr.Zero;
+
+        try
+        {
+            // MSI 데이터베이스를 읽기 전용으로 열기
+            database = MsiDatabaseReader.OpenDatabase(msiPath);
+
+            // Binary 정적 분석 결과가 연결된 CustomAction 수집
+            var actions = CustomActionAnalyzer.Read(database);
+
+            int analyzedCount = 0;
+
+            // 해당 설치 또는 복구 작업의 MSI 로그 읽기
+            string msiLogContent =
+                !string.IsNullOrWhiteSpace(msiLogPath) &&
+                System.IO.File.Exists(msiLogPath)
+                    ? System.IO.File.ReadAllText(msiLogPath)
+                    : "";
+
+            // 설치 및 복구 로그에 대응하는 독립 JSON 증거 경로
+            string runtimeEvidencePath = "";
+
+            if (!string.IsNullOrWhiteSpace(msiLogPath))
+            {
+                string logName =
+                    System.IO.Path.GetFileName(msiLogPath);
+
+                string? evidenceFileName = null;
+
+                if (logName.StartsWith(
+                        "system-install-",
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    evidenceFileName =
+                        "system-install-evidence.json";
+                }
+                else if (logName.StartsWith(
+                             "system-repair-",
+                             StringComparison.OrdinalIgnoreCase))
+                {
+                    evidenceFileName =
+                        "system-repair-evidence.json";
+                }
+
+                if (evidenceFileName != null)
+                {
+                    runtimeEvidencePath =
+                        System.IO.Path.Combine(
+                            System.IO.Path.GetDirectoryName(msiLogPath) ?? "",
+                            evidenceFileName);
+                }
+            }
+
+            string runtimeEvidenceJson =
+                !string.IsNullOrWhiteSpace(runtimeEvidencePath) &&
+                System.IO.File.Exists(runtimeEvidencePath)
+                    ? System.IO.File.ReadAllText(runtimeEvidencePath)
+                    : "";
+            foreach (CustomActionInfo action in actions)
+            {
+                MsiBinaryReferenceResult? binary =
+                    action.BinaryReference;
+
+                // 기존 MSI Binary DLL CustomAction 분석 유지
+                if (binary != null && binary.BaseType == 1)
+                {
+                    MsiBinaryRuntimeEvidenceResult runtime =
+                        MsiBinaryRuntimeEvidenceAnalyzer.Analyze(
+                            binary,
+                            collection);
+
+                    observation.BinaryRuntimeEvidence.Add(runtime);
+
+                    MsiBinaryRuntimeCompleteResult complete =
+                        MsiBinaryRuntimeCompleteEvidenceAnalyzer.Analyze(
+                            binary,
+                            collection,
+                            msiLogContent,
+                            runtimeEvidenceJson);
+
+                    observation.BinaryRuntimeCompleteEvidence.Add(complete);
+
+                    analyzedCount++;
+                    continue;
+                }
+
+                // PowerShell을 실행하는 EXE CustomAction만 추가 검토
+                if ((action.Type & 0x3F) != 34 ||
+                    string.IsNullOrWhiteSpace(action.Target) ||
+                    !action.Target.Contains(
+                        "powershell",
+                        StringComparison.OrdinalIgnoreCase) ||
+                    !action.Target.Contains(
+                        ".ps1",
+                        StringComparison.OrdinalIgnoreCase) ||
+                    !action.Target.Contains(
+                        "-DllPath",
+                        StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                // JSON에서 실제 실행된 DLL의 경로와 해시 확인
+                try
+                {
+                    using var document =
+                        System.Text.Json.JsonDocument.Parse(
+                            runtimeEvidenceJson);
+
+                    var root = document.RootElement;
+
+                    if (!root.TryGetProperty(
+                            "AssemblyPath",
+                            out var pathValue) ||
+                        !root.TryGetProperty(
+                            "AssemblySha256",
+                            out var hashValue) ||
+                        pathValue.ValueKind !=
+                            System.Text.Json.JsonValueKind.String ||
+                        hashValue.ValueKind !=
+                            System.Text.Json.JsonValueKind.String)
+                    {
+                        continue;
+                    }
+
+                    string assemblyPath =
+                        pathValue.GetString() ?? "";
+
+                    string assemblyHash =
+                        hashValue.GetString() ?? "";
+
+                    if (!System.IO.Path.IsPathFullyQualified(
+                            assemblyPath) ||
+                        !System.Text.RegularExpressions.Regex.IsMatch(
+                            assemblyHash,
+                            @"\A[A-Fa-f0-9]{64}\z"))
+                    {
+                        continue;
+                    }
+
+                    // MSI 로그에 DLL 배치 경로가 실제로 기록되었는지 확인
+                    if (!msiLogContent.Contains(
+                            assemblyPath,
+                            StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+
+                    // 외부 DLL을 기존 통합 검증기에 연결하기 위한 참조 구성
+                    var externalBinary =
+                        new MsiBinaryReferenceResult
+                        {
+                            ActionName = action.Action,
+                            BinaryName =
+                                System.IO.Path.GetFileName(assemblyPath),
+                            BaseType = 1,
+                            Status =
+                                MsiBinaryReferenceStatus.ReferenceFound,
+                            ContentStatus =
+                                MsiBinaryContentStatus.PeDll,
+                            ContentAnalyzed = true,
+                            IsPeImage = true,
+                            IsDllImage = true,
+                            ContentSha256 = assemblyHash
+                        };
+
+                    // 기존 Sysmon 및 통합 검증 로직 재사용
+                    MsiBinaryRuntimeCompleteResult externalComplete =
+                        MsiBinaryRuntimeCompleteEvidenceAnalyzer.Analyze(
+                            externalBinary,
+                            collection,
+                            msiLogContent,
+                            runtimeEvidenceJson);
+
+                    if (externalComplete.RuntimeResult != null)
+                    {
+                        observation.BinaryRuntimeEvidence.Add(
+                            externalComplete.RuntimeResult);
+                    }
+
+                    observation.BinaryRuntimeCompleteEvidence.Add(
+                        externalComplete);
+
+                    analyzedCount++;
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    observation.Limitations.Add(
+                        "외부 DLL JSON 증거를 해석하지 못했습니다.");
+                }
+            }
+
+            if (analyzedCount == 0)
+            {
+                observation.Limitations.Add(
+                    "런타임 분석 대상 DLL Binary CustomAction을 찾지 못했습니다.");
+            }
+        }
+        catch (Exception ex)
+        {
+            // 런타임 분석 실패를 기존 Sysmon 수집 결과와 분리
+            observation.Limitations.Add(
+                $"Binary 런타임 분석 제한: {ex.GetType().Name}");
+        }
+        finally
+        {
+            // MSI 데이터베이스 핸들 해제
+            if (database != System.IntPtr.Zero)
+            {
+                MsiDatabaseReader.CloseDatabase(database);
+            }
+        }
+    }
+
     private static void CompareSysmon(
         MsiExecutionExtendedResult result)
     {

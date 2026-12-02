@@ -432,6 +432,173 @@ public static class ReportExporter
     }
     
     // 기본 분석 한계와 실제 분석 중 확인된 제한 사항 결합
+
+    // 핵심 보고서와 상세 보고서를 분리하여 HTML로 저장
+    public static void ExportSplitHtml(
+        string savePath,
+        string coreReport,
+        string detailedReport,
+        string aiReport = "",
+        string analysisLimitations = "")
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(savePath);
+        ArgumentNullException.ThrowIfNull(coreReport);
+        ArgumentNullException.ThrowIfNull(detailedReport);
+
+        // 모든 분석 데이터를 HTML 인코딩
+        string safeCore = WebUtility.HtmlEncode(coreReport);
+        string safeDetail = WebUtility.HtmlEncode(detailedReport);
+
+        string safeAi = WebUtility.HtmlEncode(
+            string.IsNullOrWhiteSpace(aiReport)
+                ? "AI 보조 분석 결과가 제공되지 않았습니다."
+                : aiReport);
+
+        string safeLimitations = WebUtility.HtmlEncode(
+            GetLimitations(analysisLimitations));
+
+        string html = $$"""
+        <!DOCTYPE html>
+        <html lang="ko">
+        <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <meta http-equiv="Content-Security-Policy"
+                  content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+            <title>MSI Security Analysis Report</title>
+            <style>
+                * { box-sizing: border-box; }
+                body {
+                    margin: 0;
+                    padding: 32px 20px;
+                    background: #f1f5f9;
+                    color: #1e293b;
+                    font-family: 'Malgun Gothic', 'Segoe UI', Arial, sans-serif;
+                    font-size: 14px;
+                    line-height: 1.7;
+                }
+                .container { max-width: 1200px; margin: auto; }
+                header {
+                    background: #0b1220;
+                    color: white;
+                    padding: 32px;
+                    border-radius: 12px;
+                    border-top: 5px solid #2563eb;
+                    margin-bottom: 24px;
+                }
+                .brand {
+                    color: #93c5fd;
+                    font-size: 12px;
+                    font-weight: bold;
+                    letter-spacing: 2px;
+                }
+                nav, section {
+                    background: white;
+                    border: 1px solid #e2e8f0;
+                    border-radius: 10px;
+                    padding: 24px;
+                    margin-bottom: 20px;
+                }
+                nav a { color: #1d4ed8; margin-right: 18px; }
+                h2 {
+                    font-size: 20px;
+                    color: #0f172a;
+                    border-bottom: 1px solid #e2e8f0;
+                    padding-bottom: 12px;
+                }
+                pre {
+                    white-space: pre-wrap;
+                    overflow-wrap: anywhere;
+                    font-family: Consolas, 'Malgun Gothic', monospace;
+                    font-size: 13px;
+                    background: #f8fafc;
+                    border: 1px solid #e2e8f0;
+                    border-radius: 7px;
+                    padding: 20px;
+                    margin: 0;
+                }
+                .core { border-left: 4px solid #2563eb; }
+                .detail { border-left: 4px solid #64748b; }
+                .ai { border-left: 4px solid #7c3aed; }
+                .boundary {
+                    background: #f8fafc;
+                    border-left: 4px solid #64748b;
+                    padding: 14px;
+                    margin-bottom: 16px;
+                }
+                footer {
+                    text-align: center;
+                    color: #64748b;
+                    padding: 20px;
+                    font-size: 12px;
+                }
+                @media(max-width:640px) {
+                    body { padding: 12px; }
+                    header, section, nav { padding: 18px; }
+                    pre { padding: 12px; }
+                }
+                @media print {
+                    body { background: white; padding: 0; }
+                    nav { display: none; }
+                    section { border: none; padding: 10px 0; }
+                    pre { background: white; }
+                }
+            </style>
+        </head>
+        <body>
+        <main class="container">
+            <header>
+                <div class="brand">MSI SECURITY ANALYZER</div>
+                <h1>MSI Security Analysis Report</h1>
+                <p>Evidence-based Security Assessment</p>
+            </header>
+            <nav aria-label="보고서 목차">
+                <strong>REPORT NAVIGATION</strong>
+                <p>
+                    <a href="#core">핵심 보고서</a>
+                    <a href="#detail">상세 보고서</a>
+                    <a href="#ai">AI 분석</a>
+                    <a href="#limitations">분석 한계</a>
+                </p>
+            </nav>
+            <section id="core" class="core">
+                <h2>01. 핵심 분석 결과</h2>
+                <pre>{{safeCore}}</pre>
+            </section>
+            <section id="detail" class="detail">
+                <h2>02. 상세 분석 결과</h2>
+                <pre>{{safeDetail}}</pre>
+            </section>
+            <section id="ai" class="ai">
+                <h2>03. AI 보조 분석</h2>
+                <div class="boundary">
+                    AI 설명은 기존 규칙 기반 위험 판정을 변경하지 않습니다.
+                </div>
+                <pre>{{safeAi}}</pre>
+            </section>
+            <section id="limitations">
+                <h2>04. 분석 한계 및 검증 범위</h2>
+                <div class="boundary">
+                    위험 후보의 관측은 실제 비인가 권한상승 성공을 의미하지 않습니다.
+                </div>
+                <pre>{{safeLimitations}}</pre>
+            </section>
+            <footer>MSI Security Analyzer | Security Assessment Report</footer>
+        </main>
+        </body>
+        </html>
+        """;
+
+        string? directory = Path.GetDirectoryName(savePath);
+
+        if (!string.IsNullOrEmpty(directory))
+            Directory.CreateDirectory(directory);
+
+        File.WriteAllText(
+            savePath,
+            html,
+            new UTF8Encoding(true));
+    }
     private static string GetLimitations(
         string analysisLimitations)
     {

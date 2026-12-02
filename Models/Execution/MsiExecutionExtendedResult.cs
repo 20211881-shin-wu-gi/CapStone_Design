@@ -1,6 +1,6 @@
 namespace MSIRiskAnalyzer;
 
-// 현재 패키지와 로그의 제품 식별 정보 비교 상태
+// ?袁⑹삺 ???텕筌왖?? 嚥≪뮄?????쀫? ??명??類ｋ궖 ??쑨???怨밴묶
 public enum MsiExecutionIdentityStatus
 {
     NotAnalyzed,
@@ -12,7 +12,7 @@ public enum MsiExecutionIdentityStatus
     Failed
 }
 
-// Sysmon 조회 시간 범위
+// Sysmon 鈺곌퀬????볦퍢 甕곕뗄??
 public sealed class MsiExecutionObservationWindow
 {
     public DateTimeOffset StartUtc { get; }
@@ -27,18 +27,27 @@ public sealed class MsiExecutionObservationWindow
         EndUtc = endUtc.ToUniversalTime();
     }
 
-    // 사용자 지정 조회 범위이며 실제 실행 시간은 아님
+    // ?????筌왖??鈺곌퀬??甕곕뗄???흭 ??쇱젫 ??쎈뻬 ??볦퍢?? ?袁⑤뻷
     public bool IsValid =>
         StartUtc < EndUtc &&
         EndUtc - StartUtc <= TimeSpan.FromHours(24) &&
         EndUtc <= DateTimeOffset.UtcNow;
 }
 
-// 지정 시간 범위의 Sysmon 관측 결과
+// 筌왖????볦퍢 甕곕뗄???Sysmon ?온筌?野껉퀗??
 public sealed class MsiExecutionSysmonObservation
 {
     public MsiExecutionObservationWindow? Window
         { get; internal set; }
+
+
+        // MSI Binary DLL ?怨????브쑴苑?野껉퀗??
+    public List<MsiBinaryRuntimeEvidenceResult> BinaryRuntimeEvidence
+        { get; } = new();
+
+    // MSI Binary 통합 런타임 검증 결과
+    public List<MsiBinaryRuntimeCompleteResult> BinaryRuntimeCompleteEvidence
+        { get; } = new();
 
     public SysmonCollectionStatus CollectionStatus
         { get; internal set; }
@@ -82,7 +91,7 @@ public sealed class MsiExecutionSysmonObservation
     public List<string> Limitations
         { get; } = new();
 
-    // 수집 완료와 실제 실행 세션 검증은 별개
+    // ??륁춿 ?袁⑥┷?? ??쇱젫 ??쎈뻬 ?紐꾨?野꺜筌앹빘? 癰귢쑨而?
     public bool CollectionComplete =>
         CollectionStatus ==
             SysmonCollectionStatus.Completed &&
@@ -100,7 +109,7 @@ public sealed class MsiExecutionSysmonObservation
         false;
 }
 
-// 기존 통합 비교 결과에 추가 증거를 연결
+// 疫꿸퀣?????? ??쑨??野껉퀗????곕떽? 筌앹빓援끿몴??怨뚭퍙
 public sealed class MsiExecutionExtendedResult
 {
     public MsiExecutionComparisonResult Comparison
@@ -162,7 +171,7 @@ public sealed class MsiExecutionExtendedResult
         SysmonMatchCount -
         SysmonDifferenceCount;
 
-    // 현재 제품 코드 일치는 과거 패키지 동일성의 증거가 아님
+    // ?袁⑹삺 ??쀫? ?꾨뗀諭???깊뒄???⑥눊援????텕筌왖 ??덉뵬?源놁벥 筌앹빓援끻첎? ?袁⑤뻷
     public bool HistoricalPackageIdentityVerified => false;
 
     public bool ExecutionSessionsVerified => false;

@@ -71,16 +71,25 @@ public static class IntegratedRiskAnalysisEngine
             }
 
             // 동적 증거의 분석 범위 제한 확인
-            if (dynamicEvidence != null &&
-                (dynamicEvidence.EvidenceLimitReached ||
-                 dynamicEvidence.ComparisonLimitReached ||
-                 dynamicEvidence.Evidence.Count >
-                    IntegratedRiskEvidenceEvaluator.MaxDynamicEvidence))
+            if (dynamicEvidence != null)
             {
-                result.EvidenceLimitReached = true;
+                if (dynamicEvidence.EvidenceLimitReached ||
+                    dynamicEvidence.Evidence.Count >
+                        IntegratedRiskEvidenceEvaluator.MaxDynamicEvidence)
+                {
+                    result.EvidenceLimitReached = true;
 
-                result.Limitations.Add(
-                    "동적 증거 수집 또는 비교 범위에 제한이 존재합니다.");
+                    result.Limitations.Add(
+                        "동적 증거 수집 또는 증거 개수 제한에 도달했습니다.");
+                }
+
+                if (dynamicEvidence.ComparisonLimitReached)
+                {
+                    result.ComparisonLimitReached = true;
+
+                    result.Limitations.Add(
+                        "동적 증거 비교 횟수 제한에 도달했습니다.");
+                }
             }
 
             // 입력 개수 제한
@@ -268,6 +277,7 @@ public static class IntegratedRiskAnalysisEngine
             result.DuplicateInputCount == 0 &&
             !result.ActionLimitReached &&
             !result.EvidenceLimitReached &&
+            !result.ComparisonLimitReached &&
             result.ActionCount == result.InputActionCount;
 
         bool allCompleted =
@@ -379,7 +389,23 @@ public static class IntegratedRiskAnalysisEngine
                      x.AnalysisStatus ==
                          IntegratedRiskAnalysisStatus.AccessRestricted))
         {
-            SetDecision(
+                        // IRP-006 상세 원인 추적
+            result.Limitations.Add(
+                $"IRP-006 원인: 전체 범위 미완료={ !coverageComplete }, " +
+                $"증거 부족={result.InsufficientEvidenceCount}, " +
+                $"미분석={result.NotAnalyzedCount}, " +
+                $"접근 제한={result.AccessRestrictedActionCount}");
+
+            foreach (var item in result.Actions.Where(x =>
+                x.AnalysisStatus == IntegratedRiskAnalysisStatus.Invalid ||
+                x.AnalysisStatus == IntegratedRiskAnalysisStatus.Failed ||
+                x.AnalysisStatus == IntegratedRiskAnalysisStatus.NotAnalyzed ||
+                x.AnalysisStatus == IntegratedRiskAnalysisStatus.AccessRestricted))
+            {
+                result.Limitations.Add(
+                    $"IRP-006 대상: {item.ActionName}, 상태={item.AnalysisStatus}");
+            }
+SetDecision(
                 result,
                 IntegratedRiskAnalysisStatus.Partial,
                 IntegratedRiskStatus.InsufficientEvidence,

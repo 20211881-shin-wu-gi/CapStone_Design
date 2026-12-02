@@ -8,6 +8,88 @@ namespace MSIRiskAnalyzer;
 // 파일 및 디렉터리 ACL의 개별 권한 근거를 분석하는 모듈
 public static class AclPermissionAnalyzer
 {
+
+    // ACL 분석 호출 횟수 및 누적 소요 시간 기록
+    private static long _aclAnalysisCalls;
+    private static long _aclAnalysisTicks;
+
+    // 실제 ACL 결과를 저장하지 않고 호출 키만 집계
+    private static readonly
+        System.Collections.Concurrent.ConcurrentDictionary<string, byte>
+        _observedAclKeys = new(System.StringComparer.Ordinal);
+
+    private static long _duplicateAclCalls;
+
+    public static int UniqueAclKeys =>
+        _observedAclKeys.Count;
+
+    public static long DuplicateAclCalls =>
+        System.Threading.Interlocked.Read(
+            ref _duplicateAclCalls);
+
+
+    public static long AclAnalysisCalls =>
+        System.Threading.Interlocked.Read(
+            ref _aclAnalysisCalls);
+
+    public static double AclAnalysisElapsedMilliseconds =>
+        System.Threading.Interlocked.Read(
+            ref _aclAnalysisTicks) * 1000.0 /
+        System.Diagnostics.Stopwatch.Frequency;
+
+    // 기존 ACL 분석 로직을 변경하지 않고 성능만 계측
+    private static AclPermissionResult AnalyzeMeasured(
+        string path,
+        AclObjectKind objectKind)
+    {
+        // 진단 모드가 아닌 경우 기존 분석을 그대로 수행
+        if (Environment.GetEnvironmentVariable(
+                "MSI_ANALYZER_ACL_DIAGNOSTICS") != "1")
+        {
+            return Analyze(path, objectKind);
+        }
+
+
+        // 경로와 객체 유형이 동일한 호출을 집계
+        string observationKey =
+            objectKind.ToString() + "|" + path;
+
+        if (!_observedAclKeys.TryAdd(observationKey, 0))
+        {
+            System.Threading.Interlocked.Increment(
+                ref _duplicateAclCalls);
+        }
+
+        long start =
+            System.Diagnostics.Stopwatch.GetTimestamp();
+
+        try
+        {
+            return Analyze(path, objectKind);
+        }
+        finally
+        {
+            long elapsed =
+                System.Diagnostics.Stopwatch.GetTimestamp()
+                - start;
+
+            long calls =
+                System.Threading.Interlocked.Increment(
+                    ref _aclAnalysisCalls);
+
+            System.Threading.Interlocked.Add(
+                ref _aclAnalysisTicks, elapsed);
+
+            // 경로 및 ACL 원문은 출력하지 않음
+            Console.WriteLine(
+                $"[ACL PERF] Calls={calls}, " +
+                $"ElapsedMs={AclAnalysisElapsedMilliseconds:F3}, " +
+                $"UniqueKeys={UniqueAclKeys}, " +
+                $"DuplicateCalls={DuplicateAclCalls}");
+        }
+    }
+
+
     // 대표적인 일반 사용자 그룹 SID
     private static readonly string[] BroadGroupSids =
     {
@@ -94,13 +176,13 @@ public static class AclPermissionAnalyzer
     // 기존 파일 ACL 분석 진입점 유지
     public static AclPermissionResult AnalyzeFile(string path)
     {
-        return Analyze(path, AclObjectKind.File);
+        return AnalyzeMeasured(path, AclObjectKind.File);
     }
 
     // 디렉터리 ACL 분석 진입점
     public static AclPermissionResult AnalyzeDirectory(string path)
     {
-        return Analyze(path, AclObjectKind.Directory);
+        return AnalyzeMeasured(path, AclObjectKind.Directory);
     }
 
     // 파일 및 디렉터리 공통 ACL 분석

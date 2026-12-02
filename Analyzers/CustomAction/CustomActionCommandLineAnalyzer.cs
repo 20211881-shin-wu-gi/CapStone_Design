@@ -97,6 +97,37 @@ public static class CustomActionCommandLineAnalyzer
                 "민감한 Property 참조의 값은 분석하지 않습니다.");
         }
 
+        // 인자 해석 실패 시에도 실행 리소스 종류 보존
+        if (action.BaseType == 34)
+        {
+            result.ExecutionResourceKind = "DIRECTORY EXE";
+        }
+
+        // Type 50 실행 리소스와 명령줄 인자를 독립적으로 분석
+        if (action.BaseType == 50)
+        {
+            result.ExecutionResourceKind = "PROPERTY EXE";
+
+            if (propertySource != null &&
+                string.Equals(
+                    propertySource.OriginalValue,
+                    "[" + action.SourceReference + "]",
+                    StringComparison.Ordinal) &&
+                propertySource.Status == "ESTIMATED" &&
+                propertySource.UnresolvedReferences == 0 &&
+                !propertySource.ContainsSensitiveReference &&
+                propertySource.References.Count == 1 &&
+                propertySource.References[0].Kind ==
+                    MsiFormattedReferenceKind.Property)
+            {
+                result.ExecutablePath =
+                    propertySource.ResolvedValue;
+
+                result.ExecutablePathType =
+                    ClassifyPath(result.ExecutablePath);
+            }
+        }
+
         // Target의 Formatted 해석 결과 확인
         string target = action.OriginalTarget;
 
@@ -200,6 +231,35 @@ public static class CustomActionCommandLineAnalyzer
                     out string executable,
                     out string arguments))
                 {
+                    // 비인용 절대 경로에서 의도된 EXE 후보만 추출
+                    // 실제 실행 대상 및 검색 순서는 확정하지 않음
+                    var candidate =
+                        System.Text.RegularExpressions.Regex.Match(
+                            target.TrimStart(),
+                            @"\A([A-Za-z]:\\[^""\r\n]*?\.exe)(?=\s|$)",
+                            System.Text.RegularExpressions.RegexOptions.IgnoreCase |
+                            System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+                    if (candidate.Success)
+                    {
+                        string candidatePath =
+                            candidate.Groups[1].Value;
+
+                        if (ClassifyPath(candidatePath) == "ABSOLUTE")
+                        {
+                            result.ExecutablePath = candidatePath;
+
+                            result.ExecutablePathType =
+                                "UNQUOTED ABSOLUTE CANDIDATE";
+
+                            return SetStatus(
+                                result,
+                                "RUNTIME REQUIRED",
+                                "비인용 실행 파일 경로 후보를 확보했으나 " +
+                                "실제 실행 대상은 런타임 확인이 필요합니다.");
+                        }
+                    }
+
                     return SetStatus(
                         result,
                         "RUNTIME REQUIRED",
@@ -209,6 +269,40 @@ public static class CustomActionCommandLineAnalyzer
                 result.ExecutablePath = executable;
                 result.ExecutablePathType = ClassifyPath(executable);
                 result.RawArguments = arguments;
+
+                // Directory Source를 기준으로 상대 경로 후보 구성
+                // 실제 실행 파일의 검색 순서나 존재 여부는 확정하지 않음
+                if ((result.ExecutablePathType == "RELATIVE" ||
+                     result.ExecutablePathType == "NAME ONLY") &&
+                    ClassifyPath(result.EstimatedWorkingDirectory)
+                        == "ABSOLUTE" &&
+                    !result.EstimatedWorkingDirectory.StartsWith(
+                        @"\\", StringComparison.Ordinal) &&
+                    executable.EndsWith(
+                        ".exe", StringComparison.OrdinalIgnoreCase))
+                {
+                    try
+                    {
+                        string candidate = Path.GetFullPath(
+                            Path.Combine(
+                                result.EstimatedWorkingDirectory,
+                                executable));
+
+                        result.ExecutablePath = candidate;
+
+                        // 상대 경로 결합 결과는 실제 실행 경로로 승격하지 않음
+                        result.ExecutablePathType =
+                            "DIRECTORY RELATIVE CANDIDATE";
+                    }
+                    catch (ArgumentException)
+                    {
+                        result.ExecutablePathType = "INVALID";
+                    }
+                    catch (NotSupportedException)
+                    {
+                        result.ExecutablePathType = "UNSUPPORTED";
+                    }
+                }
 
                 resourceRequiresRuntime =
                     result.ExecutablePathType != "ABSOLUTE";
@@ -220,18 +314,6 @@ public static class CustomActionCommandLineAnalyzer
                 result.ExecutionResourceKind = "PROPERTY EXE";
                 result.RawArguments = target;
 
-                // Property Source의 정적 값은 별도 해석 결과로 전달
-                if (propertySource != null &&
-                    string.Equals(
-                        propertySource.OriginalValue,
-                        "[" + action.SourceReference + "]",
-                        StringComparison.Ordinal) &&
-                    propertySource.Status == "ESTIMATED" &&
-                    propertySource.UnresolvedReferences == 0)
-                {
-                    result.ExecutablePath =
-                        propertySource.ResolvedValue;
-                }
 
                 result.ExecutablePathType =
                     ClassifyPath(result.ExecutablePath);

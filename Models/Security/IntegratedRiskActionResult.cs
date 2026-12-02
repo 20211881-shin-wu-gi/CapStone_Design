@@ -31,6 +31,9 @@ public sealed class IntegratedRiskActionResult
     public ActionAnalysisStatus LegacyAnalysisStatus { get; init; }
         = ActionAnalysisStatus.NotAnalyzed;
 
+    // 정적 분석 수행 완료 여부
+    public bool StaticAnalysisCompleted { get; internal set; }
+
     // 신규 통합 위험 판정
     public IntegratedRiskAnalysisStatus AnalysisStatus
         { get; internal set; }

@@ -512,8 +512,30 @@ public sealed class MsiExecutionComparisonForm : Form
                     .FormatSummary(result);
 
             string evidence =
+
                 MsiExecutionComparisonFormatter
+
                     .Format(result);
+
+
+            // 설치 및 복구 Binary 통합 검증 결과 추가
+
+            evidence += Environment.NewLine +
+
+                MsiBinaryRuntimeCompleteResultFormatter.FormatObservation(
+
+                    "INSTALL",
+
+                    result.InstallSysmon?.BinaryRuntimeCompleteEvidence);
+
+
+            evidence += Environment.NewLine +
+
+                MsiBinaryRuntimeCompleteResultFormatter.FormatObservation(
+
+                    "REPAIR",
+
+                    result.RepairSysmon?.BinaryRuntimeCompleteEvidence);
 
             string limitations =
                 MsiExecutionComparisonFormatter

@@ -216,15 +216,105 @@ public static class CustomActionPathAnalyzer
         // Binary 내부 리소스의 실제 추출 경로는 미확정
         if (target.SourceKind == CustomActionSourceKind.Binary)
         {
+            // Binary 테이블 참조 확인 결과
+            var binaryReference = action.BinaryReference;
+
+            string referenceStatus = binaryReference?.Status switch
+            {
+                MsiBinaryReferenceStatus.ReferenceFound =>
+                    "REFERENCE VERIFIED",
+
+                MsiBinaryReferenceStatus.ReferenceNotFound =>
+                    "REFERENCE NOT FOUND",
+
+                MsiBinaryReferenceStatus.TableMissing =>
+                    "TABLE MISSING",
+
+                MsiBinaryReferenceStatus.EmptyReference =>
+                    "INVALID REFERENCE",
+
+                _ => "NOT ANALYZED"
+            };
+
+            string referenceReason = binaryReference?.Status switch
+            {
+                MsiBinaryReferenceStatus.ReferenceFound =>
+                    "Binary 테이블에서 실행 리소스 참조를 확인했습니다.",
+
+                MsiBinaryReferenceStatus.ReferenceNotFound =>
+                    "Binary 테이블에 해당 참조가 존재하지 않습니다.",
+
+                MsiBinaryReferenceStatus.TableMissing =>
+                    "Binary 테이블이 존재하지 않습니다.",
+
+                MsiBinaryReferenceStatus.EmptyReference =>
+                    "Binary 참조 이름이 비어 있습니다.",
+
+                _ => "Binary 참조 분석 결과가 제공되지 않았습니다."
+            };
+
             AddStage(
                 result,
                 "BINARY SOURCE",
+                referenceStatus,
+                referenceReason);
+
+            // Binary 리소스의 실제 정적 분석 결과 반영
+            string contentStatus = binaryReference?.ContentStatus switch
+            {
+                MsiBinaryContentStatus.PeDll => "ANALYZED",
+                MsiBinaryContentStatus.PeExecutable => "ANALYZED",
+                MsiBinaryContentStatus.InvalidPe => "PARTIAL",
+                MsiBinaryContentStatus.ReadFailed => "ERROR",
+                MsiBinaryContentStatus.SizeLimitExceeded => "PARTIAL",
+                MsiBinaryContentStatus.NotApplicable => "NOT APPLICABLE",
+                MsiBinaryContentStatus.NotAnalyzed => "NOT VERIFIED",
+                _ => "NOT VERIFIED"
+            };
+
+            string contentReason;
+
+            if (binaryReference == null)
+            {
+                contentReason = "Binary 분석 결과가 제공되지 않았습니다.";
+            }
+            else
+            {
+                contentReason =
+                    $"Content Status: {binaryReference.ContentStatus}; " +
+                    $"Content Analyzed: {binaryReference.ContentAnalyzed}; " +
+                    $"PE Image: {binaryReference.IsPeImage}; " +
+                    $"DLL Image: {binaryReference.IsDllImage}; " +
+                    $"Machine: {(binaryReference.Machine.HasValue ? $"0x{binaryReference.Machine.Value:X4}" : "UNKNOWN")}; " +
+                    $"Size: {binaryReference.ContentSize} bytes; " +
+                    $"SHA-256: {(string.IsNullOrWhiteSpace(binaryReference.ContentSha256) ? "NOT AVAILABLE" : binaryReference.ContentSha256)}; " +
+                    $"Reason: {binaryReference.ContentAnalysisReason}";
+            }
+
+            AddStage(
+                result,
+                "BINARY CONTENT",
+                contentStatus,
+                contentReason);
+
+            // 실제 파일 시스템 경로는 런타임 증거 필요
+            AddStage(
+                result,
+                "BINARY EXECUTION PATH",
                 "RUNTIME REQUIRED",
-                "Binary 참조의 존재 및 실제 추출 경로는 별도 확인이 필요합니다.");
+                "실제 추출 위치와 실행 경로는 런타임 확인이 필요합니다.");
 
             AddLimitation(
                 result,
-                "Binary 테이블의 스트림 존재 여부와 추출 경로는 현재 분석 범위에 포함하지 않습니다.");
+                "Binary 테이블 참조 확인은 내부 실행 리소스의 무결성이나 안전성을 보장하지 않습니다.");
+
+            AddLimitation(
+                result,
+                "Binary 리소스 이름은 실제 파일 시스템 경로가 아니므로 직접 ACL 검사 대상으로 사용할 수 없습니다.");
+
+            AddLimitation(
+                result,
+                "실제 실행 경로와 권한상승 여부는 별도의 런타임 증거가 필요합니다.");
         }
 
         // Property 기반 스크립트 본문은 경로로 간주하지 않음
@@ -394,6 +484,8 @@ public static class CustomActionPathAnalyzer
                     break;
 
                 case "UNRESOLVED":
+                case "REFERENCE NOT FOUND":
+                case "TABLE MISSING":
                 case "AMBIGUOUS REFERENCE":
                 case "MISSING DIRECTORY":
                 case "MISSING FILE":
@@ -407,6 +499,7 @@ public static class CustomActionPathAnalyzer
                     break;
 
                 case "RUNTIME REQUIRED":
+                case "NOT VERIFIED":
                 case "REFERENCE REQUIRED":
                 case "REDACTED":
                     runtimeRequired = true;
@@ -419,6 +512,7 @@ public static class CustomActionPathAnalyzer
                 case "ANALYZED":
                 case "ESTIMATED":
                 case "RESOLVED":
+                case "REFERENCE VERIFIED":
                 case "LITERAL":
                 case "NOT APPLICABLE":
                     break;

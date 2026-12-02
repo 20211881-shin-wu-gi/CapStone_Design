@@ -33,10 +33,22 @@ public static class IntegratedRiskEvidenceEvaluator
         var target = action.LegacyValidatedFilePath;
 
         bool analyzed =
-            action.AnalysisStatus == ActionAnalysisStatus.Analyzed;
+
+            action.AnalysisStatus == ActionAnalysisStatus.Analyzed ||
+
+            (action.AnalysisStatus == ActionAnalysisStatus.NotApplicable &&
+
+             action.IsExecutionModeValid &&
+
+             !action.IsElevatedCandidate);
+        bool notApplicableAction =
+            action.AnalysisStatus == ActionAnalysisStatus.NotApplicable &&
+            action.IsExecutionModeValid &&
+            !action.IsElevatedCandidate;
 
         bool targetAvailable =
             analyzed &&
+            !notApplicableAction &&
             action.PathAnalysisSupported &&
             IntegratedRiskIdentityMatcher.TryNormalizePath(
                 target,
@@ -88,21 +100,127 @@ public static class IntegratedRiskEvidenceEvaluator
             result,
             IntegratedRiskEvidenceKind.TargetPathResolved,
             IntegratedRiskEvidenceSource.CustomActionAnalysis,
-            targetAvailable
-                ? IntegratedRiskEvidenceStatus.Satisfied
-                : IntegratedRiskEvidenceStatus.InsufficientEvidence,
+            action.BinaryReference?.Status ==
+                MsiBinaryReferenceStatus.ReferenceFound
+                ? IntegratedRiskEvidenceStatus.NotApplicable
+                : targetAvailable
+                    ? IntegratedRiskEvidenceStatus.Satisfied
+                    : IntegratedRiskEvidenceStatus.InsufficientEvidence,
             "기존 경로 검사를 통과한 대상의 존재 여부를 평가했습니다.",
             targetPath: target,
-            required: true);
+            required: action.BinaryReference?.Status != MsiBinaryReferenceStatus.ReferenceFound);
 
-        EvaluateLegacyAcl(result, action, targetAvailable, target);
 
-        EvaluateEffectiveAccess(result, action, targetAvailable, target);
+        if (notApplicableAction)
+        {
+            // 고권한 실행 후보가 아닌 Action에는 파일 ACL 분석을 적용하지 않음
+            Add(
+                result,
+                IntegratedRiskEvidenceKind.StaticWritableIndicator,
+                IntegratedRiskEvidenceSource.AclAnalysis,
+                IntegratedRiskEvidenceStatus.NotApplicable,
+                "고권한 실행 후보가 아닌 Action이므로 정적 ACL 분석을 적용하지 않습니다.");
 
-        // 기존 상세 ACL 및 사용자 토큰 분석 결과 재사용
-        IntegratedRiskDetailedAclEvaluator.Evaluate(action, result);
+            Add(
+                result,
+                IntegratedRiskEvidenceKind.EffectiveWriteAccess,
+                IntegratedRiskEvidenceSource.EffectiveAccess,
+                IntegratedRiskEvidenceStatus.NotApplicable,
+                "파일 실행 대상이 없어 유효 쓰기 권한 분석을 적용하지 않습니다.");
 
+            Add(
+                result,
+                IntegratedRiskEvidenceKind.SupplementalResourceAcl,
+                IntegratedRiskEvidenceSource.AclAnalysis,
+                IntegratedRiskEvidenceStatus.NotApplicable,
+                "추가 ACL 분석 대상이 아닙니다.");
+        }
+        else
+        {
+            EvaluateLegacyAcl(result, action, targetAvailable, target);
+
+            EvaluateEffectiveAccess(result, action, targetAvailable, target);
+
+            // 기존 상세 ACL 및 사용자 토큰 분석 결과 재사용
+            IntegratedRiskDetailedAclEvaluator.Evaluate(action, result);
+        }
+
+        // Stage17_6_8_D_BinaryEvidence
+        // MSI Binary 참조 및 내부 콘텐츠 분석 결과를 독립 증거로 등록
+        var binary = action.BinaryReference;
+
+        if (binary == null)
+        {
+            Add(
+                result,
+                IntegratedRiskEvidenceKind.MsiBinaryReference,
+                IntegratedRiskEvidenceSource.MsiStaticAnalysis,
+                IntegratedRiskEvidenceStatus.InsufficientEvidence,
+                "CustomAction Binary 참조 분석 결과가 전달되지 않았습니다.");
+
+            Add(
+                result,
+                IntegratedRiskEvidenceKind.MsiBinaryContent,
+                IntegratedRiskEvidenceSource.MsiStaticAnalysis,
+                IntegratedRiskEvidenceStatus.InsufficientEvidence,
+                "Binary 콘텐츠 분석 결과가 전달되지 않았습니다.");
+        }
+        else
+        {
+            bool binaryIdentityMatched =
+                string.Equals(
+                    binary.ActionName,
+                    action.ActionName,
+                    StringComparison.Ordinal) &&
+                binary.BaseType == (action.ActionType & 0x3F);
+
+            IntegratedRiskEvidenceStatus referenceStatus =
+                binary.Status == MsiBinaryReferenceStatus.NotApplicable
+                    ? IntegratedRiskEvidenceStatus.NotApplicable
+                    : binary.Status == MsiBinaryReferenceStatus.ReferenceFound &&
+                      binaryIdentityMatched
+                        ? IntegratedRiskEvidenceStatus.Satisfied
+                        : binary.Status == MsiBinaryReferenceStatus.ReferenceFound
+                            ? IntegratedRiskEvidenceStatus.Invalid
+                            : IntegratedRiskEvidenceStatus.InsufficientEvidence;
+
+            Add(
+                result,
+                IntegratedRiskEvidenceKind.MsiBinaryReference,
+                IntegratedRiskEvidenceSource.MsiStaticAnalysis,
+                referenceStatus,
+                $"Binary 참조 상태: {binary.Status}, " +
+                $"Action 식별 일치: {binaryIdentityMatched}");
+
+            IntegratedRiskEvidenceStatus contentStatus =
+                binary.Status == MsiBinaryReferenceStatus.NotApplicable
+                    ? IntegratedRiskEvidenceStatus.NotApplicable
+                    : referenceStatus == IntegratedRiskEvidenceStatus.Satisfied &&
+                      binary.ContentAnalyzed &&
+                      binary.ContentStatus is
+                          MsiBinaryContentStatus.PeDll or
+                          MsiBinaryContentStatus.PeExecutable
+                        ? IntegratedRiskEvidenceStatus.Satisfied
+                        : IntegratedRiskEvidenceStatus.InsufficientEvidence;
+
+            Add(
+                result,
+                IntegratedRiskEvidenceKind.MsiBinaryContent,
+                IntegratedRiskEvidenceSource.MsiStaticAnalysis,
+                contentStatus,
+                $"Binary 콘텐츠 상태: {binary.ContentStatus}, " +
+                $"PE 분석: {binary.ContentAnalyzed}, " +
+                $"DLL 여부: {binary.IsDllImage}, " +
+                $"SHA256 수집: {!string.IsNullOrWhiteSpace(binary.ContentSha256)}");
+
+        }
         EvaluateDynamicEvidence(result, dynamicEvidence, target);
+        // 정적 분석 완료와 증거 충족 여부를 별도로 기록
+        result.StaticAnalysisCompleted =
+            action.AnalysisStatus == ActionAnalysisStatus.Analyzed &&
+            result.Evidence.Any(x =>
+                x.Kind == IntegratedRiskEvidenceKind.StaticAnalysisAvailable &&
+                x.Status == IntegratedRiskEvidenceStatus.Satisfied);
 
         // 이 단계에서는 최종 위험 판정 규칙을 적용하지 않음
         result.Risk = IntegratedRiskStatus.NotAnalyzed;

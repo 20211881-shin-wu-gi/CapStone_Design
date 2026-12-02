@@ -475,14 +475,14 @@ public class AnalyzerForm : Form
         }
     }
 
-    // 완료된 MSI 분석 결과를 외부 보고서로 저장
+    // 완료된 MSI 분석 결과를 핵심·상세 보고서로 저장
     private void SaveAnalysisReport()
     {
-        if (!reportReady)
+        if (!reportReady || latestIntegratedRisk == null)
         {
             MessageBox.Show(
                 this,
-                "MSI 분석을 먼저 완료해 주세요.",
+                "MSI 통합 분석을 먼저 완료해 주세요.",
                 "보고서 저장",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
@@ -517,31 +517,42 @@ public class AnalyzerForm : Form
                 Path.GetExtension(dialog.FileName)
                     .ToLowerInvariant();
 
-            // 현재 분석에 연결된 AI 보조 설명만 보고서에 추가
-            string finalReportEvidence =
+            // 기존 통합 위험 판정 결과로 핵심 보고서 생성
+            string coreReport =
+                CoreReportFormatter.Format(latestIntegratedRisk);
+
+            // 기존 상세 분석 및 증거 보존
+            string detailedReport =
                 reportEvidence +
                 Environment.NewLine +
-                latestIntegrityReport +
-                Environment.NewLine +
+                latestIntegrityReport;
+
+            // AI 설명은 별도 영역으로 분리
+            string aiReport =
                 AiReportFormatter.Format(
                     latestIntegratedRisk,
                     latestAiAnalysis);
 
-            // 선택한 파일 형식에 따라 보고서 생성
             if (extension == ".html")
             {
-                ReportExporter.ExportHtml(
+                ReportExporter.ExportSplitHtml(
                     dialog.FileName,
-                    reportSummary,
-                    finalReportEvidence,
+                    coreReport,
+                    detailedReport,
+                    aiReport,
                     reportLimitations);
             }
             else if (extension == ".txt")
             {
+                string textEvidence =
+                    detailedReport +
+                    Environment.NewLine +
+                    aiReport;
+
                 ReportExporter.ExportText(
                     dialog.FileName,
-                    reportSummary,
-                    finalReportEvidence,
+                    coreReport,
+                    textEvidence,
                     reportLimitations);
             }
             else
@@ -555,6 +566,13 @@ public class AnalyzerForm : Form
 
                 return;
             }
+
+            MessageBox.Show(
+                this,
+                "보고서 저장 완료",
+                "MSI 보안 분석",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
         }
         catch (Exception ex)
         {
@@ -1233,14 +1251,6 @@ public class AnalyzerForm : Form
                 var detailedAclResults =
                     new List<CustomActionAclAnalysisResult>();
 
-                bool canaryVerified = false;
-                bool verificationAccessRestricted = false;
-                bool verificationError = false;
-
-                CanaryVerificationResult? canaryEvidence = null;
-
-                string correlationStatus = "NOT ATTEMPTED";
-
                 // 첫 번째 CustomAction의 GUI 표시 여부
                 bool isFirstAction = true;
 
@@ -1264,6 +1274,14 @@ public class AnalyzerForm : Form
                         // CustomAction 실행 유형 자동 분류
                         CustomActionClassification classification =
                             CustomActionClassifier.Classify(item);
+                            // MSI Binary 스트림의 정적 분석 결과 출력
+                            if (item.BinaryReference != null)
+                            {
+                                output.AppendLine();
+                                output.AppendLine(
+                                    CustomActionBinaryResultFormatter.Format(
+                                        item.BinaryReference));
+                            }
 
                         // 신규 통합 경로 분석 결과
                         CustomActionTargetInfo? pathTarget = null;
@@ -1399,6 +1417,23 @@ public class AnalyzerForm : Form
 
                         output.AppendLine();
 
+                        CustomActionPropertyLinkFormatter.Append(output, item);
+
+                        if (item.PropertyLinks.Count > 0)
+                        {
+                            var propertyValueResults =
+                                CustomActionPropertyValueResolver.Analyze(
+                                    item,
+                                    properties,
+                                    directories,
+                                    files,
+                                    components);
+
+                            CustomActionPropertyLinkFormatter.AppendValueAnalysis(
+                                output,
+                                propertyValueResults);
+                        }
+
                         output.AppendLine("[EXECUTION SEQUENCE ANALYSIS]");
 
                         if (item.SequenceEntries.Count > 0)
@@ -1479,8 +1514,11 @@ public class AnalyzerForm : Form
                             // 잘못된 실행 모드 조합 저장
                             var analysis = new AnalysisResult
                             {
+                                FilePath = dialog.FileName,
                                 ActionName = action,
                                 ActionType = type,
+                                // Binary 분석 결과 보존
+                                BinaryReference = item.BinaryReference,
                                 ActionKind = classification.Kind,
                                 ExecutionMode = classification.ExecutionMode,
                                 IsExecutionModeValid = false,
@@ -1504,8 +1542,11 @@ public class AnalyzerForm : Form
                             // 현재 위험 분석 규칙의 적용 대상이 아닌 경우
                             var analysis = new AnalysisResult
                             {
+                                FilePath = dialog.FileName,
                                 ActionName = action,
                                 ActionType = type,
+                                // Binary 분석 결과 보존
+                                BinaryReference = item.BinaryReference,
                                 ActionKind = classification.Kind,
                                 ExecutionMode = classification.ExecutionMode,
                                 IsExecutionModeValid = true,
@@ -1583,6 +1624,26 @@ public class AnalyzerForm : Form
                                             CustomActionAclAnalyzer.Analyze(
                                                 pathTarget,
                                                 classification.IsElevatedCandidate);
+
+                                        // 현재 CustomAction의 분석 결과를 검색
+                                        var linkedAnalysis = analysisResults
+                                            .LastOrDefault(x =>
+                                                string.Equals(
+                                                    x.ActionName,
+                                                    action,
+                                                    StringComparison.OrdinalIgnoreCase));
+
+                                        // Stage17_6_1_DetailedAclLink
+                                        // 상세 ACL 결과가 존재할 때만 통합 결과에 연결
+                                        if (linkedAnalysis != null && detailedAcl != null)
+                                        {
+                                            linkedAnalysis.DetailedAclAnalysisAttempted = true;
+                                            linkedAnalysis.DetailedAclResult = detailedAcl;
+                                            linkedAnalysis.DetailedAclEvidenceLinked = true;
+
+                                            linkedAnalysis.DetailedAclLinkReason =
+                                                "상세 ACL 분석 결과를 연결했습니다.";
+                                        }
 
                                         detailedAclResults.Add(detailedAcl);
 
@@ -1688,76 +1749,24 @@ public class AnalyzerForm : Form
 
                                 output.AppendLine();
                                 output.AppendLine(analysis.Evidence);
-
-                                // 기존 Canary 검증 유지
-                                if (analysis.Risk == RiskStatus.Potential ||
-                                    analysis.Risk == RiskStatus.ReviewRequired)
-                                {
-                                    string evidencePath =
-                                        @"C:\ProgramData\MSI-Security-Lab\CanaryEvidence\execution.json";
-
-                                    string installLogPath = Path.Combine(
-                                        Path.GetDirectoryName(dialog.FileName) ?? "",
-                                        "canary-install-verification.log");
-
-                                    CanaryVerificationResult verification =
-                                        CanaryVerifier.Verify(
-                                            dialog.FileName,
-                                            target,
-                                            evidencePath,
-                                            installLogPath);
-
-                                    dynamicEvidence.Add(
-                                        DynamicEvidenceAdapter.FromCanary(
-                                            verification,
-                                            TimeZoneInfo.Local));
-
-                                    // 성공 여부와 관계없이 실행 검증 결과 출력
-                                    output.AppendLine();
-                                    output.AppendLine("[CANARY LAB VERIFICATION]");
-                                    output.AppendLine(
-                                        $"Status: {(verification.Verified
-                                            ? "HISTORICAL EXECUTION VERIFIED"
-                                            : verification.Status)}");
-
-                                    output.AppendLine($"Reason: {verification.Reason}");
-
-                                    if (verification.Verified)
-                                    {
-                                        canaryVerified = true;
-                                        canaryEvidence = verification;
-
-                                        output.AppendLine(
-                                            $"Execution User: {verification.ExecutionUser}");
-
-                                        output.AppendLine(
-                                            $"Execution Time: {verification.ExecutionTime}");
-
-                                        output.AppendLine(
-                                            $"Script Path: {verification.ScriptPath}");
-                                    }
-                                    else
-                                    {
-                                        // 검증 실패 유형을 종합 상태에 반영
-                                        if (verification.Status == "ACCESS RESTRICTED")
-                                            verificationAccessRestricted = true;
-
-                                        if (verification.Status == "VERIFICATION ERROR")
-                                            verificationError = true;
-
-                                        // 실제 검증 과정에서 확인된 제한 사항 저장
-                                        reportLimitations +=
-                                            $"- {action}: {verification.Status} - " +
-                                            verification.Reason +
-                                            Environment.NewLine;
-                                    }
-                                }
                             }
                             else
                             {
                                 // 현재 ACL 분석기가 지원하지 않는 실행 유형
+                                // Binary 참조와 PE DLL 분석이 모두 확인된 경우에만 정적 분석 완료 처리
+                                bool binaryStaticAnalysisCompleted =
+                                    classification.Kind == CustomActionKind.Dll &&
+                                    item.BinaryReference is
+                                    {
+                                        ReferenceVerified: true,
+                                        ContentAnalyzed: true,
+                                        IsDllImage: true
+                                    };
+
                                 string limitation =
-                                    classification.Kind switch
+                                    binaryStaticAnalysisCompleted
+                                        ? "Binary 참조 및 PE DLL 정적 분석을 완료했습니다. 실제 실행 경로와 ACL은 런타임 검증이 필요합니다."
+                                        : classification.Kind switch
                                     {
                                         CustomActionKind.Dll =>
                                             "DLL CustomAction의 실제 파일 경로 및 Binary/File 테이블 분석은 아직 지원하지 않습니다.",
@@ -1778,14 +1787,17 @@ public class AnalyzerForm : Form
                                 // 미지원 CustomAction 분석 결과 저장
                                 var analysis = new AnalysisResult
                                 {
+                                    FilePath = dialog.FileName,
                                     ActionName = action,
                                     ActionType = type,
+                                    // Binary 분석 결과 보존
+                                    BinaryReference = item.BinaryReference,
                                     ActionKind = classification.Kind,
                                     ExecutionMode = classification.ExecutionMode,
                                     IsExecutionModeValid = classification.IsExecutionModeValid,
                                     IsElevatedCandidate = elevatedCandidate,
 
-                                    AnalysisStatus = ActionAnalysisStatus.Unsupported,
+                                    AnalysisStatus = binaryStaticAnalysisCompleted ? ActionAnalysisStatus.Analyzed : ActionAnalysisStatus.Unsupported,
                                     AnalysisStatusReason = limitation,
                                     AnalysisLimitation = limitation,
 
@@ -1796,14 +1808,13 @@ public class AnalyzerForm : Form
 
                                 analysisResults.Add(analysis);
 
-                                output.AppendLine("Analysis Status: Unsupported");
+                                output.AppendLine(binaryStaticAnalysisCompleted ? "Analysis Status: Analyzed" : "Analysis Status: Unsupported");
 
                                 output.AppendLine();
                                 output.AppendLine(
                                     "========== ANALYSIS LIMITATION ==========");
 
-                                output.AppendLine(
-                                    "Path Analysis: NOT SUPPORTED");
+                                output.AppendLine(binaryStaticAnalysisCompleted ? "Path Analysis: RUNTIME REQUIRED" : "Path Analysis: NOT SUPPORTED");
 
                                 output.AppendLine(
                                     $"Reason: {limitation}");
@@ -1867,25 +1878,10 @@ public class AnalyzerForm : Form
                         ? Warning
                         : TextMuted;
 
-                // 실행 검증 상태를 위험 판정과 독립적으로 집계
-                verificationValue.Text = canaryVerified
-                    ? "HISTORICAL VERIFIED"
-                    : verificationAccessRestricted
-                        ? "ACCESS RESTRICTED"
-                        : verificationError
-                            ? "VERIFICATION ERROR"
-                            : "NOT VERIFIED";
+                // 일반 제품 분석에서는 동적 실행 검증을 수행하지 않음
+                verificationValue.Text = "NOT PERFORMED";
+                verificationValue.ForeColor = TextMuted;
 
-                // 실행 검증 상태별 색상 지정
-                verificationValue.ForeColor = verificationValue.Text switch
-                {
-                    "HISTORICAL VERIFIED" => Accent,
-                    "ACCESS RESTRICTED" => Warning,
-                    "VERIFICATION ERROR" => Color.FromArgb(248, 113, 113),
-                    _ => TextMuted
-                };
-
-                
                 // 종합 분석 결과에 따른 위험 설명 생성
                 reasonValue.Text = analysisSummary.OverallRisk switch
                 {
@@ -1904,132 +1900,6 @@ public class AnalyzerForm : Form
                 {
                     reasonValue.Text +=
                         $" 분석 미완료 항목: {analysisSummary.IncompleteActions}개.";
-                }
-
-                // 과거 실행 검증 결과는 위험 판정과 별도로 표시
-                if (canaryVerified)
-                {
-                    reasonValue.Text +=
-                        " 과거 관리자 승인 설치에서 SYSTEM 실행 이력이 확인되었습니다.";
-                }
-
-                // 기존 Canary 검증이 성공한 경우에만 추가 증거 연계를 수행
-                if (canaryEvidence != null && canaryEvidence.Verified)
-                {
-                    output.AppendLine();
-                    output.AppendLine("========== EVIDENCE CORRELATION ==========");
-
-                    try
-                    {
-                        // 현재 MSI와 동일한 폴더에 있는 검증 로그 사용
-                        string installLogPath = Path.Combine(
-                            Path.GetDirectoryName(dialog.FileName) ?? "",
-                            "canary-install-verification.log");
-
-                        // MSI 로그와 Sysmon 실행 이벤트 분석
-                        MsiLogResult msiLog =
-                            MsiLogAnalyzer.Analyze(installLogPath);
-
-                        dynamicEvidence.Add(
-                            DynamicEvidenceAdapter.FromMsiLog(msiLog));
-
-                        // Canary 실행 시각을 기준으로 과거 Sysmon 이벤트 검색
-                        DateTime canaryTime = DateTime.Parse(
-                            canaryEvidence.ExecutionTime,
-                            System.Globalization.CultureInfo.InvariantCulture);
-
-                        var sysmonEvents =
-                            SysmonAnalyzer.GetEventsAround(canaryTime, 5);
-
-                        // 구조화된 Sysmon 증거는 기존 검증과 별도로 수집
-                        try
-                        {
-                            var center = new DateTimeOffset(canaryTime)
-                                .ToUniversalTime();
-
-                            var options = new SysmonCollectionOptions
-                            {
-                                StartTimeUtc = center.AddMinutes(-5),
-                                EndTimeUtc = center.AddMinutes(5),
-                                MaxEvents = 2000
-                            };
-
-                            options.EventIds.Clear();
-                            options.EventIds.Add(1);
-
-                            var collection =
-                                SysmonEventCollector.Collect(options);
-
-                            dynamicEvidence.AddRange(
-                                DynamicEvidenceAdapter.FromSysmonEvents(
-                                    collection));
-                        }
-                        catch (Exception)
-                        {
-                            dynamicEvidence.Add(
-                                DynamicEvidenceAdapter.FromSysmonCollection(null));
-
-                            reportLimitations +=
-                                "- 구조화된 Sysmon 증거 수집 실패." +
-                                Environment.NewLine;
-                        }
-
-                        // 세 가지 증거의 연관성 분석
-                        EvidenceCorrelationResult correlation =
-                            EvidenceCorrelationAnalyzer.Analyze(
-                                canaryEvidence,
-                                msiLog,
-                                sysmonEvents);
-
-                        // 증거 연계 분석 결과를 별도로 저장
-                        correlationStatus = correlation.Status;
-
-                        output.AppendLine($"Status: {correlation.Status}");
-                        output.AppendLine($"Reason: {correlation.Reason}");
-
-                        foreach (string evidence in correlation.Evidence)
-                        {
-                            output.AppendLine($"- {evidence}");
-                        }
-                    }
-                    catch (Exception ex) when (
-                        ex is UnauthorizedAccessException ||
-                        ex is System.Security.SecurityException ||
-                        ex.HResult == unchecked((int)0x80070005))
-                    {
-                        // 증거 조회 권한 부족은 일반 검증 실패와 구분
-                        correlationStatus = "ACCESS RESTRICTED";
-
-                        output.AppendLine($"Status: {correlationStatus}");
-                        output.AppendLine(
-                            "Reason: 실행 증거 조회 권한이 부족합니다.");
-
-                        output.AppendLine($"Detail: {ex.Message}");
-
-                        reportLimitations +=
-                            "- 증거 연계 분석 접근 제한: " +
-                            ex.Message +
-                            Environment.NewLine;
-                    }
-                    catch (Exception ex)
-                    {
-                        // 추가 증거 분석 오류가 기존 위험 판정에 영향을 주지 않도록 처리
-                        correlationStatus = "VERIFICATION ERROR";
-
-                        output.AppendLine($"Status: {correlationStatus}");
-                        output.AppendLine(
-                            "추가 증거 분석을 완료하지 못했습니다: " +
-                            ex.Message);
-
-                        reportLimitations +=
-                            "- 증거 연계 분석 오류: " +
-                            ex.Message +
-                            Environment.NewLine;
-                    }
-
-                    output.AppendLine(
-                        "※ 시간상 일치는 권한상승 악용 성공의 증거가 아닙니다.");
-                    output.AppendLine();
                 }
 
                 // 기존 위험 판정과 독립적으로 통합 증거 분석 수행
@@ -2061,15 +1931,12 @@ public class AnalyzerForm : Form
                         }
                     }
 
-                    // 과거 실행 증거가 없으면 미수집 상태를 명시
-                    if (canaryEvidence == null || !canaryEvidence.Verified)
-                    {
-                        dynamicEvidence.Add(
-                            DynamicEvidenceAdapter.FromMsiLog(null));
+                    // 실행 증거는 별도 입력이 없으므로 미수집 상태로 기록
+                    dynamicEvidence.Add(
+                        DynamicEvidenceAdapter.FromMsiLog(null));
 
-                        dynamicEvidence.Add(
-                            DynamicEvidenceAdapter.FromSysmonCollection(null));
-                    }
+                    dynamicEvidence.Add(
+                        DynamicEvidenceAdapter.FromSysmonCollection(null));
 
                     var integrated =
                         DynamicEvidenceAnalysisEngine.Analyze(
@@ -2116,7 +1983,8 @@ public class AnalyzerForm : Form
                     $"Verification: {verificationValue.Text}");
 
                 output.AppendLine(
-                    $"Evidence Correlation: {correlationStatus}");
+                    "Evidence Correlation: NOT PERFORMED");
+
                 resultBox.Text = output.ToString();
                 
 
@@ -2150,7 +2018,7 @@ public class AnalyzerForm : Form
 
                 // 보고서에 증거 연계 분석 상태 별도 표시
                 summary.AppendLine(
-                    $"Evidence Correlation : {correlationStatus}");
+                    "Evidence Correlation : NOT PERFORMED");
 
                 summary.AppendLine();
                 summary.AppendLine("[Risk Explanation]");

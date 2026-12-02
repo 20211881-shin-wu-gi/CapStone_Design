@@ -29,6 +29,9 @@ public static class IntegratedRiskFormatter
 
         Append(sb, "Input Actions", result.InputActionCount);
         Append(sb, "Analyzed Actions", result.ActionCount);
+
+        Append(sb, "Static Analysis Completed Actions",
+            result.StaticAnalysisCompletedActionCount);
         Append(sb, "Action Inventory Complete",
             result.ActionInventoryComplete);
 
@@ -163,6 +166,9 @@ public static class IntegratedRiskFormatter
         Append(sb, "Evidence Limit Reached",
             result.EvidenceLimitReached);
 
+        Append(sb, "Comparison Limit Reached",
+            result.ComparisonLimitReached);
+
         Append(sb, "Total Evidence Count",
             result.Actions.Sum(x => (long)x.EvidenceCount));
 
@@ -170,7 +176,8 @@ public static class IntegratedRiskFormatter
 
         if (!result.ActionInventoryComplete ||
             result.ActionLimitReached ||
-            result.EvidenceLimitReached)
+            result.EvidenceLimitReached ||
+            result.ComparisonLimitReached)
         {
             sb.AppendLine(
                 "WARNING: The complete analysis scope has not been established.");

@@ -273,6 +273,75 @@ public static class MsiExecutionComparisonFormatter
 
         output.AppendLine($"Execution Session Verified: {observation.ExecutionSessionVerified}");
         output.AppendLine($"Package Execution Linked: {observation.PackageExecutionLinked}");
+        AppendBinaryRuntimeEvidence(output, observation);
+    }
+
+    // Binary DLL 런타임 분석 결과 출력
+    private static void AppendBinaryRuntimeEvidence(
+        StringBuilder output,
+        MsiExecutionSysmonObservation observation)
+    {
+        output.AppendLine();
+        output.AppendLine("[BINARY RUNTIME EVIDENCE]");
+
+        output.AppendLine(
+            $"Analyzed Binary Count: {observation.BinaryRuntimeEvidence.Count}");
+
+        if (observation.BinaryRuntimeEvidence.Count == 0)
+        {
+            output.AppendLine("Runtime Evidence: Not Available");
+            return;
+        }
+
+        foreach (var item in observation.BinaryRuntimeEvidence)
+        {
+            output.AppendLine();
+            output.AppendLine($"Action: {Safe(item.ActionName)}");
+            output.AppendLine($"Binary: {Safe(item.BinaryName)}");
+            output.AppendLine($"Status: {Safe(item.Status)}");
+            output.AppendLine($"Verified: {item.Verified}");
+            output.AppendLine($"Expected SHA256: {Safe(item.ExpectedSha256)}");
+            output.AppendLine($"Candidate Processes: {item.CandidateProcessCount}");
+            output.AppendLine($"Runtime Load Count: {item.RuntimeLoadCount}");
+            output.AppendLine($"Reason: {Safe(item.Reason)}");
+
+            output.AppendLine("Evidence:");
+
+            foreach (var evidence in item.Evidence)
+            {
+                output.AppendLine($"- {Safe(evidence)}");
+            }
+
+            output.AppendLine("Runtime Matches:");
+
+            foreach (var match in item.Matches)
+            {
+                output.AppendLine(
+                    $"  Process GUID: {Safe(match.ProcessGuid)}");
+
+                output.AppendLine(
+                    $"  Process Image: {Safe(match.ProcessImage)}");
+
+                output.AppendLine(
+                    $"  Loaded DLL: {Safe(match.LoadedDllPath)}");
+
+                output.AppendLine(
+                    $"  Runtime SHA256: {Safe(match.RuntimeSha256)}");
+
+                output.AppendLine(
+                    $"  Expected SHA256: {Safe(match.ExpectedSha256)}");
+
+                output.AppendLine(
+                    $"  Event Record ID: {match.EventRecordId}");
+
+                output.AppendLine(
+                    $"  Timestamp UTC: {match.TimestampUtc:O}");
+            }
+        }
+
+        output.AppendLine();
+        output.AppendLine(
+            "Runtime evidence does not independently establish privilege escalation.");
     }
 
     public static string FormatLimitations(

@@ -1,0 +1,29 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package
+    Name="Binary Runtime Lab"
+    Manufacturer="MSI Security Lab"
+    Version="1.0.0"
+    UpgradeCode="C4E2D84A-8B9D-4E8F-AB61-3C7D6D4E1A20"
+    Scope="perMachine">
+
+    <MediaTemplate EmbedCab="yes" />
+
+    <StandardDirectory Id="ProgramFilesFolder">
+      <Directory Id="INSTALLFOLDER" Name="BinaryRuntimeLab">
+        <Component Id="BinaryCanaryComponent" Guid="*">
+          <File Id="BinaryCanaryFile"
+                Source="BinaryCanary.dll"
+                KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="MainFeature" Title="Binary Runtime Lab">
+      <ComponentRef Id="BinaryCanaryComponent" />
+    </Feature>
+
+    <Binary Id="BinaryCanaryPayload"
+            SourceFile="BinaryCanary.dll" />
+
+  </Package>
+</Wix>

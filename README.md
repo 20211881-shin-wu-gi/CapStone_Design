@@ -16,11 +16,11 @@ Windows MSI 설치·복구 과정의 권한상승 위험 검증 시스템
 
 ## 1. 프로젝트 개요
 
-MSI Security Analyzer는 Windows Installer(MSI)의 설치 및 복구 과정에서 발생할 수 있는 잠재적 권한상승 위험을 분석하고, 관련 실행 증거를 검증하기 위한 Windows 기반 보안 분석 시스템이다.
+MSI Security Analyzer는 Windows Installer(MSI)의 설치 및 복구 과정에서 발생할 수 있는 잠재적 권한상승 위험을 분석하는 Windows 기반 보안 분석 시스템이다.
 
-MSI 내부의 CustomAction 정보와 Windows 파일 시스템의 접근 제어 목록(ACL)을 분석하여 고권한 실행 경로 및 일반 사용자의 접근 가능성을 확인한다.
+일반 Windows PC에서 MSI 내부의 CustomAction 정보와 파일 시스템의 접근 제어 목록(ACL)을 분석하여 고권한 실행 후보와 일반 사용자의 접근 가능성을 확인한다.
 
-또한 격리된 가상 환경에서 수집한 Canary 실행 증거, MSI 설치 로그 및 Sysmon 프로세스 이벤트를 연계하여 실제 고권한 실행 경로를 검증한다.
+기본 정적 분석은 VirtualBox, Canary 또는 Sysmon 설치를 요구하지 않는다. Sysmon 이벤트 조회와 설치·복구 로그 비교는 사용자가 선택하는 보조 기능이며, 실험용 Canary 검증 코드는 일반 분석 흐름과 분리한다.
 
 분석 결과는 GUI를 통해 제공하며, HTML 및 TXT 형식의 보안 분석 보고서로 저장할 수 있다.
 
@@ -36,7 +36,7 @@ Windows Installer는 소프트웨어 설치, 복구 및 제거 과정에서 높�
 - 고권한 실행 가능성이 있는 작업 식별
 - 대상 파일 및 디렉터리의 ACL 분석
 - 현재 실행 사용자 기준 실제 파일 접근 권한 검사
-- Canary 및 시스템 로그 기반 고권한 실행 증거 검증
+- 선택적으로 확보한 시스템 로그 기반 실행 관측 증거 분석
 - 분석 결과와 판단 근거를 포함한 보안 보고서 생성
 - 소프트웨어 배포 전 잠재적 보안 위험 검토 지원
 
@@ -91,29 +91,30 @@ Windows Installer는 소프트웨어 설치, 복구 및 제거 과정에서 높�
 - 오류 및 권한 상승 요구 관련 메시지 분석
 - 분석 대상 MSI와 일치하지 않는 로그 구분
 
-### 3.6 Sysmon 이벤트 분석
+### 3.6 선택적 Sysmon 이벤트 분석
 
-- Sysmon Event ID 1 기반 프로세스 생성 이벤트 분석
+- 사용자가 Sysmon 이벤트 조회를 선택한 경우에만 실행
+- Sysmon Event ID 기반 프로세스 생성 이벤트 분석
 - 프로세스 실행 계정 및 무결성 수준 확인
 - 프로세스 실행 명령줄 분석
 - ProcessGuid 및 ParentProcessGuid 확인
-- 특정 실행 시각 주변의 과거 이벤트 조회
+- Sysmon 미설치 또는 로그 접근 제한 시 상태와 원인 표시
+- 기본 MSI 정적 분석은 Sysmon 설치 여부와 독립적으로 수행
 
-### 3.7 Canary 실행 증거 검증
+### 3.7 설치·복구 로그 비교
 
-- 격리된 가상 환경에서 수집한 무해한 Canary 실행 증거 분석
-- 실행 계정 및 실행 시각 확인
-- 대상 스크립트 경로 확인
-- SYSTEM 권한 실행 이력 검증
-- 현재 위험 판정과 과거 실행 증거 구분
+- 사용자가 MSI, 설치 로그 및 복구 로그를 지정하여 비교
+- MSI 패키지 해시 및 ProductCode 일관성 확인
+- 설치 및 복구 로그의 관측 항목 비교
+- 선택적으로 시간 범위를 지정한 Sysmon 프로세스 관측 수행
+- Sysmon 조회를 선택하지 않으면 로그 비교만 수행
 
-### 3.8 실행 증거 연계
+### 3.8 실험용 Canary 증거
 
-- Canary 실행 증거와 MSI 설치 로그 연계
-- Sysmon 프로세스 생성 이벤트 연계
-- 실행 계정 및 스크립트 경로 비교
-- ProcessGuid 및 ParentProcessGuid 기반 부모 프로세스 관계 확인
-- Windows Installer 서비스 프로세스와 스크립트 실행 프로세스의 관계 검증
+- Canary 검증기는 과거 격리 실험에서 사용한 별도 검증 모듈
+- 일반 MSI 분석 과정에서 Canary 파일이나 고정된 ProgramData 경로를 자동 조회하지 않음
+- 과거 Canary 증거는 현재 실행 결과나 비인가 권한상승의 증거로 자동 간주하지 않음
+- 향후 필요할 경우 별도의 증거 가져오기 기능으로 분리
 
 ### 3.9 보안 분석 보고서 출력
 
@@ -122,7 +123,8 @@ Windows Installer는 소프트웨어 설치, 복구 및 제거 과정에서 높�
 - 분석 일시 및 MSI 기본 정보 기록
 - 위험 판정 및 판단 근거 기록
 - ACL 및 실제 접근 검사 결과 포함
-- Canary, MSI 로그 및 Sysmon 연계 증거 포함
+- 기본 분석에서 수집하지 않은 동적 증거는 미수집 상태로 표시
+- 설치·복구 로그 비교 및 Sysmon 관측은 별도 보조 분석 보고서로 제공
 - 분석 범위 및 한계 명시
 - HTML 인코딩을 통한 분석 문자열의 안전한 출력
 
@@ -140,12 +142,11 @@ flowchart TD
     E --> G[종합 보안 분석]
     F --> G
 
-    H[Canary 실행 증거] --> K[실행 증거 연계]
-    I[MSI 설치 로그] --> K
-    J[Sysmon 프로세스 이벤트] --> K
+    G --> L[기본 분석 결과]
 
-    G --> L[최종 분석 결과]
-    K --> L
+    P[선택적 MSI 로그 비교] --> Q[보조 증거 분석]
+    R[선택적 Sysmon 조회] --> Q
+    Q --> S[별도 비교 보고서]
 
     L --> M[Windows Forms GUI]
     L --> N[HTML 보고서]
@@ -203,41 +204,44 @@ POTENTIAL은 잠재적인 보안 위험을 의미하며, 실제 권한상승 취
 | Programming Language | C# |
 | Framework | .NET 10 |
 | User Interface | Windows Forms |
-| Operating System | Windows 11 |
+| Operating System | Windows 10/11 (지원 버전 검증 필요) |
 | MSI Package Creation | WiX Toolset |
 | Process Monitoring | Microsoft Sysmon |
 | Permission Analysis | Windows ACL, SID |
 | Development Environment | Visual Studio Code |
-| Virtualization | Oracle VirtualBox |
+| Optional Lab | Oracle VirtualBox (개발·회귀 실험 전용) |
 | Version Control | Git, GitHub |
 | Report Format | HTML, TXT |
 
 ## 7. 개발 및 실행 환경
 
-### 필수 환경
+### 기본 실행 환경
 
-- Windows 11
-- .NET 10 SDK 또는 실행에 필요한 .NET Desktop Runtime
-- Git (소스 코드 관리 시)
+- Windows 10/11의 지원 버전 (실제 지원 범위는 배포 테스트로 확정)
+- .NET 10 Windows Desktop Runtime 또는 자체 포함 배포본
+- Windows Installer 서비스 및 `msi.dll`
+- MSI 파일과 분석 대상 경로에 대한 읽기 권한
 
-### 추가 실험 환경
+### 선택 기능 환경
 
-- Oracle VirtualBox
-- Windows 11 가상 머신
-- WiX Toolset
-- Microsoft Sysmon
-- 관리자 및 표준 사용자 테스트 계정
-- 실험용 MSI 및 관련 실행 증거
+- Microsoft Sysmon: 이벤트 수집 및 프로세스 관측 기능 사용 시에만 필요
+- Ollama와 현재 지원 모델 `qwen3:4b`: 로컬 AI 보고서 생성 기능 사용 시 필요
+- Ollama API 주소 변경 시 `MSI_ANALYZER_OLLAMA_URL` 환경 변수 사용. HTTP 루프백 주소의 `/api/chat` 경로만 허용
+- 관리자 권한: 일부 보호된 파일·디렉터리의 ACL 또는 토큰 정보 조회 시 필요할 수 있음
 
-Sysmon과 WiX Toolset은 실행 증거 수집 및 실험용 MSI 제작에 사용된다.
+### 개발·실험 전용 환경
 
-기본적인 MSI 정적 분석과 보고서 출력에는 모든 실험 도구가 반드시 필요한 것은 아니다.
+- Oracle VirtualBox와 테스트용 Windows 가상 머신
+- WiX Toolset 및 실험용 MSI 제작 환경
+- 표준 사용자·관리자 계정과 Canary 실험 자료
+
+VirtualBox와 Canary 실험 자료는 개발·회귀 검증용이며 일반 제품 실행의 필수 구성 요소가 아니다.
 
 ## 8. 프로젝트 활용 범위
 
-본 프로젝트는 교육 및 보안 연구 목적으로 개발되는 시스템이다.
+본 프로젝트는 MSI 패키지의 설치·복구 관련 잠재적 보안 위험을 사전에 검토하기 위한 Windows 기반 분석 도구로 개발 중이다.
 
-허가된 시스템 및 격리된 실험 환경에서 사용하며, 소프트웨어 설치 및 배포 과정의 잠재적 보안 위험을 검토하고 관련 실행 증거를 분석하는 것을 목적으로 한다.
+일반 분석은 사용자 PC에서 수행하며, 실행 증거 수집은 별도의 선택 기능으로 취급한다. 실제 상용 배포 전에는 지원 Windows 버전, 권한 요구사항, 설치·업데이트 절차, 코드 서명, 개인정보 처리 및 오탐·미탐 평가를 추가로 검증해야 한다.
 
 ---
 
