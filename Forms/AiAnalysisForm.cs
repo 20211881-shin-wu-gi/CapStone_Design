@@ -10,7 +10,7 @@ namespace MSIRiskAnalyzer;
 // 기존 위험 판정과 분리된 AI 보조 설명 화면
 internal sealed class AiAnalysisForm : Form
 {
-    private readonly IntegratedRiskAnalysisResult source;
+    private readonly AiAnalysisInput source;
     private readonly AiAnalysisService service = new();
 
     private readonly Button startButton;
@@ -31,7 +31,7 @@ internal sealed class AiAnalysisForm : Form
     }
 
     public AiAnalysisForm(
-        IntegratedRiskAnalysisResult source,
+        AiAnalysisInput source,
         AiAnalysisServiceResult? previousResult = null)
     {
         this.source = source ??
@@ -52,14 +52,9 @@ internal sealed class AiAnalysisForm : Form
         var title = UiControlFactory.CreateTitle(
             "AI 보조 분석");
 
-        var description = UiControlFactory.CreateLabel(
-            "Local LLM | qwen3:4b", true);
+        
 
-        var riskLabel = UiControlFactory.CreateLabel(
-            $"통합 위험 판정(규칙 기반): {source.Risk}");
-
-        riskLabel.ForeColor =
-            UiStatusPresenter.GetRiskColor(source.Risk);
+        
 
         var notice = UiControlFactory.CreateLabel(
             "AI는 기존 위험 판정을 변경하지 않습니다. " +
@@ -112,12 +107,6 @@ internal sealed class AiAnalysisForm : Form
 
         UiLayoutHelper.AddRow(
             root, title, SizeType.Absolute, 48);
-
-        UiLayoutHelper.AddRow(
-            root, description, SizeType.Absolute, 28);
-
-        UiLayoutHelper.AddRow(
-            root, riskLabel, SizeType.Absolute, 32);
 
         UiLayoutHelper.AddRow(
             root, notice, SizeType.Absolute, 52);
@@ -301,7 +290,6 @@ internal sealed class AiAnalysisForm : Form
         output.AppendLine($"모델: {result.Model}");
         output.AppendLine($"실행 상태: {result.Status}");
         output.AppendLine($"소요 시간: {result.ElapsedSeconds:F2}초");
-        output.AppendLine($"통합 위험 판정: {source.Risk}");
         output.AppendLine("위험 판정 변경: 없음");
         output.AppendLine();
 
@@ -332,7 +320,28 @@ internal sealed class AiAnalysisForm : Form
             $"/{result.ExpectedEvidenceCount}");
 
         output.AppendLine(
+            $"사실 일치 검사: {result.FactConsistencyVerified}");
+
+        output.AppendLine(
             $"의미 정확성 검증: {result.SemanticAccuracyVerified}");
+
+        output.AppendLine(
+            $"의미 품질 검사 시도: {result.SemanticQualityCheckAttempted}");
+
+        output.AppendLine(
+            $"의미 품질 검사 통과: {result.SemanticQualityPassed}");
+
+        output.AppendLine("의미 품질 검사 경고:");
+
+        if (result.SemanticQualityWarnings.Count == 0)
+        {
+            output.AppendLine("- 없음");
+        }
+        else
+        {
+            foreach (string warning in result.SemanticQualityWarnings)
+                output.AppendLine($"- {warning}");
+        }
 
         output.AppendLine();
 
@@ -432,3 +441,4 @@ internal sealed class AiAnalysisForm : Form
         };
     }
 }
+

@@ -598,14 +598,12 @@ public sealed class MsiExecutionComparisonForm : Form
 
         using var dialog = new SaveFileDialog
         {
-            Filter =
-                "텍스트 보고서 (*.txt)|*.txt|" +
-                "HTML 보고서 (*.html)|*.html",
-
+            Filter = "HTML 보고서 (*.html)|*.html",
+            DefaultExt = "html",
             FileName =
                 "MSI_Execution_Comparison_" +
-                DateTime.Now.ToString("yyyyMMdd_HHmmss"),
-
+                DateTime.Now.ToString("yyyyMMdd_HHmmss") +
+                ".html",
             AddExtension = true,
             OverwritePrompt = true,
             RestoreDirectory = true
@@ -615,20 +613,14 @@ public sealed class MsiExecutionComparisonForm : Form
             return;
 
         string destination = dialog.FileName;
-        string extension = Path.GetExtension(destination);
 
-        bool html = extension.Equals(
-            ".html",
-            StringComparison.OrdinalIgnoreCase);
-
-        if (!html &&
-            !extension.Equals(
-                ".txt",
+        if (!Path.GetExtension(destination).Equals(
+                ".html",
                 StringComparison.OrdinalIgnoreCase))
         {
             MessageBox.Show(
                 this,
-                "TXT 또는 HTML 형식만 지원합니다.");
+                "HTML 확장자를 사용하세요.");
 
             return;
         }
@@ -639,23 +631,14 @@ public sealed class MsiExecutionComparisonForm : Form
         {
             tempPath = Path.GetTempFileName();
 
-            if (html)
-            {
-                ReportExporter.ExportHtml(
-                    tempPath,
-                    reportSummary,
-                    reportEvidence,
-                    reportLimitations);
-            }
-            else
-            {
-                ReportExporter.ExportText(
-                    tempPath,
-                    reportSummary,
-                    reportEvidence,
-                    reportLimitations);
-            }
+            // HTML 보고서만 생성
+            ReportExporter.ExportHtml(
+                tempPath,
+                reportSummary,
+                reportEvidence,
+                reportLimitations);
 
+            // 기존 파일을 덮어쓰지 않고 새 파일로 저장
             using (var source = File.OpenRead(tempPath))
             using (var target = new FileStream(
                 destination,
@@ -668,16 +651,16 @@ public sealed class MsiExecutionComparisonForm : Form
 
             MessageBox.Show(
                 this,
-                "비교 분석 보고서 저장 완료");
+                "비교 분석 HTML 보고서 저장이 완료되었습니다.");
         }
         catch (Exception ex)
         {
             MessageBox.Show(
                 this,
-                "보고서 저장 실패: " +
+                "보고서 저장에 실패했습니다: " +
                 ex.GetType().Name +
                 Environment.NewLine +
-                "기존 파일은 덮어쓰지 않습니다.");
+                "기존 파일은 덮어쓰지 않았습니다.");
         }
         finally
         {
@@ -691,13 +674,11 @@ public sealed class MsiExecutionComparisonForm : Form
                 {
                     MessageBox.Show(
                         this,
-                        "임시 보고서 삭제에 실패했습니다.");
+                        "임시 보고서 파일 삭제에 실패했습니다.");
                 }
             }
         }
     }
-
-    // 분석 도중 창 종료 제한
     protected override void OnFormClosing(
         FormClosingEventArgs e)
     {

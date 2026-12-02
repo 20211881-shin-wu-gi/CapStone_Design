@@ -5,7 +5,7 @@ namespace MSIRiskAnalyzer;
 // 알려진 AI 사실 왜곡 표현을 제한적으로 검사
 public static class AiFactConsistencyValidator
 {
-    public const string ValidatorVersion = "1.2.0";
+    public const string ValidatorVersion = "1.4.0";
 
     // 전체 의미 정확성을 보장하는 검증기는 아님
     private static bool Matches(string text, string pattern)
@@ -18,6 +18,124 @@ public static class AiFactConsistencyValidator
             TimeSpan.FromMilliseconds(200));
     }
 
+
+// 원본 위험 집계 및 Action 속성과 AI 설명의 일치 여부 검사
+private static string? ValidateRiskClaims(
+    AiAnalysisInput input,
+    AiReportContent content,
+    string analysisId)
+{
+    var sections = new[]
+    {
+        content.Summary,
+        content.RiskExplanation
+    }
+    .Concat(content.EvidenceExplanations.Select(x => x.Explanation))
+    .Concat(content.Recommendations)
+    .Concat(content.Limitations);
+
+    string text = string.Join(
+        Environment.NewLine,
+        sections);
+
+    // 잠재 위험 집계가 0개이면 위험이 관찰되었다는 주장을 차단
+    if (input.PotentialRiskCount == 0 &&
+        Matches(text,
+            @"잠재(?:적인)?\s*위험(?:\s*지표)?(?:이|가|은|는)?\s*" +
+            @"(?:존재합니다|존재함|관찰되었습니다|확인되었습니다|발견되었습니다)" +
+            @"|관찰된\s*잠재\s*위험" +
+            @"|잠재\s*위험이\s*확인된"))
+    {
+        AiFactDiagnostic.Write(
+            analysisId,
+            "PotentialRiskClaimMismatch",
+            "",
+            "RiskAggregate",
+            "PotentialRiskCount=0",
+            text);
+
+        return "PotentialRiskClaimMismatch";
+    }
+
+    // 근거가 뒷받침된 위험이 없으면 확정적인 위험 주장을 차단
+    if (input.SupportedRiskCount == 0 &&
+        Matches(text,
+            @"위험(?:이|가)\s*(?:입증되었습니다|확정되었습니다|확인되었습니다)" +
+            @"|(?:취약점|위험성)이\s*입증되었습니다"))
+    {
+        AiFactDiagnostic.Write(
+            analysisId,
+            "SupportedRiskClaimMismatch",
+            "",
+            "RiskAggregate",
+            "SupportedRiskCount=0",
+            text);
+
+        return "SupportedRiskClaimMismatch";
+    }
+
+    // 포함된 Action에 고권한 실행 후보가 하나도 없으면 후보 관찰 주장을 차단
+    if (input.Actions.Count > 0 &&
+        !input.Actions.Any(x => x.IsElevatedCandidate) &&
+        Matches(text,
+            @"관찰된\s*(?:권한상승|고권한)\s*(?:실행\s*)?후보" +
+            @"|(?:권한상승|고권한)\s*(?:실행\s*)?후보(?:가|를|은|는|이)?\s*" +
+            @"(?:존재합니다|관찰되었습니다|관찰되었|확인되었습니다|발견되었습니다|식별되었습니다)" +
+            @"|(?:권한상승|고권한)\s*(?:실행\s*)?후보(?:가|는|이)?\s*" +
+            @"(?:확인된|관찰된|식별된)\s*CustomAction" +
+            @"|(?:권한상승|고권한)\s*(?:실행\s*)?후보(?:가|를)?\s*" +
+            @"(?:포함된|포함하는|포함되어\s*있는)\s*CustomAction" +
+            @"|권한상승\s*후보가\s*존재"))
+    {
+        AiFactDiagnostic.Write(
+            analysisId,
+            "ElevatedCandidateClaimMismatch",
+            "",
+            "ActionAggregate",
+            "IsElevatedCandidate=False",
+            text);
+
+        return "ElevatedCandidateClaimMismatch";
+    }
+
+    // 추가 검토 필요 상태를 실제 잠재 위험 확정으로 설명하는 것을 차단
+    if (input.Risk == IntegratedRiskStatus.ReviewRequired &&
+        input.PotentialRiskCount == 0 &&
+        Matches(text,
+            @"추가\s*검토\s*필요(?:\s*상태)?(?:는|가|이)?\s*" +
+            @"(?:잠재\s*위험이\s*존재하기\s*때문|위험이\s*확인되었기\s*때문)" +
+            @"|ReviewRequired[^.\r\n]{0,100}잠재\s*위험이\s*존재"))
+    {
+        AiFactDiagnostic.Write(
+            analysisId,
+            "ReviewRequiredClaimMismatch",
+            "",
+            "IntegratedRisk",
+            "ReviewRequired",
+            text);
+
+        return "ReviewRequiredClaimMismatch";
+    }
+
+    return null;
+}
+    // 개별 LLM 대응 방안의 위험 주장을 독립적으로 검증
+    public static string? ValidateRecommendationClaims(
+        AiAnalysisInput input,
+        string recommendation)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+
+        if (string.IsNullOrWhiteSpace(recommendation))
+            return "EmptyRecommendation";
+
+        var content = new AiReportContent
+        {
+            Recommendations = new[] { recommendation }
+        };
+
+        return ValidateRiskClaims(input, content, input.AnalysisId);
+    }
     public static string? Validate(
         AiAnalysisInput input,
         AiReportContent content,
@@ -25,6 +143,12 @@ public static class AiFactConsistencyValidator
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentNullException.ThrowIfNull(content);
+
+        string? riskClaimError =
+            ValidateRiskClaims(input, content, analysisId);
+
+        if (riskClaimError != null)
+            return riskClaimError;
 
         // 실제 AI 입력에 포함된 증거만 검증 기준으로 사용
         var evidenceMap = input.Actions

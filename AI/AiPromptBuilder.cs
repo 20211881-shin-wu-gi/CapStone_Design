@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.Json;
 
 namespace MSIRiskAnalyzer;
@@ -41,6 +41,30 @@ public static class AiPromptBuilder
         6. 표준 사용자의 쓰기 권한이 확인되지 않았다면 쓰기 가능 또는 쓰기 불가능으로 단정하지 마십시오.
         7. 접근 제한은 증거 수집의 제한을 의미하며 대상의 안전성을 보장하지 않습니다.
         8. 추정된 경로는 실제로 접근하거나 사용한 경로와 구분하십시오.
+
+        [고권한 실행 후보의 조건별 설명 규칙]
+
+        1. AI 입력의 actions 배열에서 isElevatedCandidate가 true인
+           Action만 고권한 실행 후보로 설명하십시오.
+
+        2. 포함된 모든 Action의 isElevatedCandidate가 false이면
+           후보가 관찰되거나 확인되었다고 설명하지 마십시오.
+           후보가 확인된 CustomAction의 실행을 검증하라는
+           대응 방안도 작성하지 마십시오.
+
+        3. 일부 Action에서만 후보가 확인되었다면
+           해당 Action 식별자에 한정하여 설명하십시오.
+
+        4. AI 입력에서 제외된 Action의 후보 여부는 추정하지 마십시오.
+           입력에 포함된 Action의 상태를 전체 패키지의
+           후보 현황으로 일반화하지 마십시오.
+
+        5. 후보가 없는 경우에는 입력 범위에서 고권한 실행 후보가
+           확인되지 않았다는 사실과 생략된 분석 범위를 구분하십시오.
+
+        6. 대응 방안은 실제로 확인된 후보와 미검증 상태에 맞춰
+           작성하십시오. 존재가 확인되지 않은 후보를 전제로
+           추가 실행 검증을 요구하지 마십시오.
 
         [검증 상태 해석 원칙]
 
@@ -142,6 +166,20 @@ public static class AiPromptBuilder
         8. 미검증 상태를 확정된 사실로 전제하지 마십시오.
         9. 증거에 기반한 핵심 추가 검증 방안은 프로그램에서 별도로 생성합니다.
         10. LLM 대응 방안은 중복 없이 최대 세 개의 보조 제안으로 작성하십시오.
+        11. 각 CustomAction의 IsElevatedCandidate 값을
+            해당 Action의 실제 입력 데이터와 대조하십시오.
+        12. IsElevatedCandidate가 false이면 해당 Action에
+            고권한 실행 후보가 존재하거나 관찰되었다고 표현하지 마십시오.
+        13. IsElevatedCandidate가 true인 경우에도 후보 분류는
+            실제 고권한 실행 관측과 구분하십시오.
+        14. 후보 여부가 확인되지 않은 경우에는 후보가 존재한다고
+            전제하지 말고 원본 분석 결과의 분류 여부를 먼저 확인하도록 제안하십시오.
+        15. 후보가 확인된 경우에만 해당 후보의 실행 세션 및
+            관측 증거 간 연관성을 추가 검증하도록 제안하십시오.
+        16. 대응 방안도 사실 검증 대상입니다. 확인되지 않은
+            사실을 전제로 작성하거나 명령형 표현으로 우회하지 마십시오.
+        17. AI 입력에서 제외된 CustomAction의 후보 여부를
+            추측하거나 전체 패키지의 후보 존재 여부로 확대하지 마십시오.
 
         [분석 범위 및 한계]
 
@@ -203,12 +241,9 @@ public static class AiPromptBuilder
     // 원본 분석 결과에서 직접 요청을 생성하여
     // 외부 문자열의 임의 삽입을 방지
     public static AiPromptRequest Build(
-        IntegratedRiskAnalysisResult source)
+        AiAnalysisInput input)
     {
-        ArgumentNullException.ThrowIfNull(source);
-
-        AiAnalysisInput input =
-            AiAnalysisInputBuilder.Build(source);
+        ArgumentNullException.ThrowIfNull(input);
 
         string json =
             AiAnalysisInputBuilder.ToJson(input);

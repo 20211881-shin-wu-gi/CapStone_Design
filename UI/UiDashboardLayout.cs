@@ -23,7 +23,7 @@ internal static class UiDashboardLayout
     {
         ArgumentNullException.ThrowIfNull(form);
 
-        if (buttons.Length != 8 ||
+        if (buttons.Length != 6 ||
             actionValues.Length != 6)
         {
             throw new ArgumentException(
@@ -172,13 +172,6 @@ internal static class UiDashboardLayout
 
             UiLayoutHelper.AddRow(
                 root, statusGrid, SizeType.AutoSize);
-
-            // 과거 실행 증거의 해석 범위 안내
-            var boundary = UiControlFactory.CreateLabel(
-                "과거 SYSTEM 실행 확인은 비인가 권한상승 성공을 의미하지 않습니다.",
-                true);
-
-            AddWrappedRow(root, boundary);
 
             // CustomAction 정보 영역
             var actionSection = CreateStack(true);

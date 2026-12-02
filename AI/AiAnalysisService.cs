@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 
 namespace MSIRiskAnalyzer;
 
@@ -16,7 +16,7 @@ public sealed class AiAnalysisService
     }
 
     public async Task<AiAnalysisServiceResult> AnalyzeAsync(
-        IntegratedRiskAnalysisResult? source,
+        AiAnalysisInput? source,
         CancellationToken cancellationToken = default)
     {
         var stopwatch = Stopwatch.StartNew();
@@ -33,6 +33,12 @@ public sealed class AiAnalysisService
         bool generationAttempted = false;
 
         bool validationAttempted = false;
+
+        // 제한적 사실 일치 검사 통과 여부
+        bool factConsistencyValidated = false;
+        bool semanticQualityCheckAttempted = false;
+        IReadOnlyList<string> semanticQualityWarnings =
+            Array.Empty<string>();
 
         // 원본 응답이나 프롬프트를 외부 결과에 포함하지 않음
         AiAnalysisServiceResult CreateResult(
@@ -60,7 +66,7 @@ public sealed class AiAnalysisService
                 Status = status,
 
                 AnalysisId = prompt?.AnalysisId ??
-                    source?.AnalysisId.ToString() ?? "",
+                    source?.AnalysisId ?? "",
 
                 // 기존 클라이언트에서 허용하는 모델만 표시
                 Model = string.Equals(
@@ -130,6 +136,21 @@ public sealed class AiAnalysisService
 
                 ResponseStructureValidated =
                     validation?.IsValid == true,
+
+                FactConsistencyVerified =
+                    factConsistencyValidated,
+
+                // 의미 품질 검사 결과를 별도로 기록
+                SemanticQualityCheckAttempted =
+                    semanticQualityCheckAttempted,
+
+                SemanticQualityPassed =
+                    semanticQualityCheckAttempted &&
+                    semanticQualityWarnings.Count == 0,
+
+                SemanticQualityWarnings =
+                    Array.AsReadOnly(
+                        semanticQualityWarnings.ToArray()),
 
                 ExpectedEvidenceCount =
                     prompt?.EvidenceReferences.Count ?? 0,
@@ -295,6 +316,28 @@ public sealed class AiAnalysisService
                     "AI 설명에서 증거와 일치하지 않는 표현이 발견되었습니다.");
             }
 
+            // 제한적 사실 일치 검사 통과 여부를 결과에 기록
+            factConsistencyValidated = true;
+            // 기존 사실 검증 통과 후 독립적인 품질 검사 수행
+            semanticQualityCheckAttempted = true;
+
+            try
+            {
+                semanticQualityWarnings =
+                    AiSemanticQualityValidator.Validate(
+                        protectedContent);
+            }
+            catch (Exception ex) when (
+                ex is not OutOfMemoryException &&
+                ex is not AccessViolationException)
+            {
+                semanticQualityWarnings =
+                    Array.AsReadOnly(new[]
+                    {
+                        "SemanticQualityCheckExecutionFailed"
+                    });
+            }
+
             // 구조 검증과 제한적 사실 일치 검사 통과
             return CreateResult(
                 AiAnalysisServiceStatus.Completed);
@@ -334,3 +377,5 @@ public sealed class AiAnalysisService
         }
     }
 }
+
+

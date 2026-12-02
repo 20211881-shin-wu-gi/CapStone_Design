@@ -1,4 +1,4 @@
-namespace MSIRiskAnalyzer;
+﻿namespace MSIRiskAnalyzer;
 
 public sealed class AiAnalysisServiceResult
 {
@@ -59,6 +59,9 @@ public sealed class AiAnalysisServiceResult
 
     public bool ResponseStructureValidated { get; init; }
 
+    // 제한적 사실 일치 검사 통과 여부
+    public bool FactConsistencyVerified { get; init; }
+
     public int ExpectedEvidenceCount { get; init; }
 
     public int ValidatedEvidenceCount { get; init; }
@@ -75,9 +78,17 @@ public sealed class AiAnalysisServiceResult
         Status == AiAnalysisServiceStatus.Completed &&
         GenerationSucceeded &&
         ResponseStructureValidated &&
+        FactConsistencyVerified &&
         Content is not null;
 
     // 구조 검증과 의미 정확성 검증을 구분
+    // AI 설명의 기본적인 품질 검사 결과
+    public bool SemanticQualityCheckAttempted { get; init; }
+
+    public bool SemanticQualityPassed { get; init; }
+
+    public IReadOnlyList<string> SemanticQualityWarnings
+        { get; init; } = Array.Empty<string>();
     public bool SemanticAccuracyVerified => false;
 
     // AI 서비스는 기존 위험 판정을 변경하지 않음
@@ -128,6 +139,9 @@ public sealed class AiAnalysisServiceResult
             ResponseStructureValidated =
                 ResponseStructureValidated,
 
+            // 취소된 분석은 사실 일치 검증 완료로 처리하지 않음
+            FactConsistencyVerified = false,
+
             ExpectedEvidenceCount = ExpectedEvidenceCount,
             ValidatedEvidenceCount = ValidatedEvidenceCount,
 
@@ -138,3 +152,4 @@ public sealed class AiAnalysisServiceResult
         };
     }
 }
+

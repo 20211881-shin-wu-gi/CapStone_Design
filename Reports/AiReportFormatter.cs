@@ -1,19 +1,11 @@
-using System.Text;
+﻿using System.Text;
 
 namespace MSIRiskAnalyzer;
 
-// AI 설명을 기존 위험 판정과 분리하여 보고서에 표시
+// AI 분석 결과를 핵심 보안 보고서로 간결하게 구성
 public static class AiReportFormatter
 {
-    public const string FormatterVersion = "1.1.0";
-
-    // 확보되지 않은 정보는 기본값과 구분하여 표시
-    private static string Available(string value)
-    {
-        return string.IsNullOrWhiteSpace(value)
-            ? "N/A"
-            : value;
-    }
+    public const string FormatterVersion = "2.0.0";
 
     public static string Format(
         IntegratedRiskAnalysisResult? source,
@@ -21,25 +13,17 @@ public static class AiReportFormatter
     {
         var output = new StringBuilder();
 
-        output.AppendLine();
+        output.AppendLine("========== AI SECURITY SUMMARY ==========");
         output.AppendLine(
-            "========== AI ADVISORY ANALYSIS ==========");
-
-        output.AppendLine(
-            "AI 설명은 기존 규칙 기반 위험 판정을 대체하지 않습니다.");
-
-        output.AppendLine(
-            $"Report Formatter Version: {FormatterVersion}");
+            "AI 설명은 참고 정보이며 기존 규칙 기반 판정을 변경하지 않습니다.");
 
         output.AppendLine("Advisory Only: True");
-
         output.AppendLine("Risk Verdict Changed: False");
-        output.AppendLine("Semantic Accuracy Verified: False");
 
         if (source is null)
         {
             output.AppendLine("AI Status: Unavailable");
-            output.AppendLine("통합 위험 판정 결과가 없습니다.");
+            output.AppendLine("통합 위험 분석 결과가 없습니다.");
             return output.ToString();
         }
 
@@ -48,17 +32,11 @@ public static class AiReportFormatter
         if (result is null)
         {
             output.AppendLine("AI Status: NotStarted");
-            output.AppendLine("Generation Attempted: False");
-            output.AppendLine("Response Validation Attempted: False");
-            output.AppendLine("Response Structure Validated: N/A");
-            output.AppendLine("Evidence Reference Validation: N/A");
-            output.AppendLine("Elapsed Seconds: N/A");
-            output.AppendLine("Advisory Content Available: False");
-            output.AppendLine("AI 보조 분석을 실행하지 않았습니다.");
+            output.AppendLine("AI 분석이 실행되지 않았습니다.");
             return output.ToString();
         }
 
-        // 현재 통합 분석과 AI 결과의 식별자 비교
+        // 현재 분석과 연결되지 않은 AI 결과는 사용하지 않음
         if (!Guid.TryParse(
                 source.AnalysisId.ToString(), out var sourceId) ||
             !Guid.TryParse(
@@ -66,151 +44,55 @@ public static class AiReportFormatter
             sourceId != resultId)
         {
             output.AppendLine("AI Status: AnalysisMismatch");
-            output.AppendLine("Advisory Content Available: False");
-            output.AppendLine(
-                "현재 분석과 연결되지 않은 AI 결과는 제외했습니다.");
-
+            output.AppendLine("현재 분석과 연결되지 않은 AI 결과입니다.");
             return output.ToString();
         }
 
         output.AppendLine($"AI Status: {result.Status}");
-        output.AppendLine($"Analysis ID: {result.AnalysisId}");
 
-        output.AppendLine();
-        output.AppendLine("[AI Execution Metadata]");
+        // 응답 구조와 제한적 사실 일치 검증 결과를 구분하여 표시
+        output.AppendLine(
+            $"Response Structure Validated: {result.ResponseStructureValidated}");
 
         output.AppendLine(
-            $"Service Version: {Available(result.ServiceVersion)}");
+            $"Fact Consistency Verified: {result.FactConsistencyVerified}");
 
         output.AppendLine(
-            $"Model: {Available(result.Model)}");
+            $"Semantic Accuracy Verified: {result.SemanticAccuracyVerified}");
 
         output.AppendLine(
-            $"Prompt Version: {Available(result.PromptVersion)}");
+            $"Semantic Quality Check Attempted: {result.SemanticQualityCheckAttempted}");
 
         output.AppendLine(
-            $"Selection Policy Version: {Available(result.SelectionPolicyVersion)}");
+            $"Semantic Quality Passed: {result.SemanticQualityPassed}");
 
-        output.AppendLine(
-            $"Output Safety Filter Version: {Available(result.OutputSafetyFilterVersion)}");
+        output.AppendLine("Semantic Quality Warnings:");
 
-        output.AppendLine(
-            $"Generation Attempted: {result.GenerationAttempted}");
-
-        output.AppendLine(
-            $"Generation Succeeded: {result.GenerationSucceeded}");
-
-        output.AppendLine(
-            $"Timing Metadata Available: {result.TimingMetadataAvailable}");
-
-        if (result.TimingMetadataAvailable)
+        if (result.SemanticQualityWarnings.Count == 0)
         {
-            output.AppendLine(
-                $"Elapsed Seconds: {result.ElapsedSeconds:F2}");
+            output.AppendLine("- None");
         }
         else
         {
-            output.AppendLine("Elapsed Seconds: N/A");
-        }
-
-        // 모델 응답이 확보된 경우에만 생성 성능 표시
-        if (result.GenerationSucceeded)
-        {
-            output.AppendLine(
-                $"Generation Elapsed Seconds: {result.GenerationElapsedSeconds:F2}");
-
-            output.AppendLine(
-                $"Prompt Token Count: {result.PromptTokenCount}");
-
-            output.AppendLine(
-                $"Output Token Count: {result.OutputTokenCount}");
-
-            output.AppendLine(
-                $"Tokens Per Second: {result.TokensPerSecond:F2}");
-        }
-
-        output.AppendLine();
-        output.AppendLine("[AI Input Scope]");
-
-        output.AppendLine(
-            $"Input Metadata Available: {result.InputMetadataAvailable}");
-
-        if (result.InputMetadataAvailable)
-        {
-            output.AppendLine(
-                $"Input JSON Bytes: {result.InputJsonBytes}");
-
-            output.AppendLine(
-                $"Included Actions: {result.IncludedActionCount}");
-
-            output.AppendLine(
-                $"Omitted Actions: {result.OmittedActionCount}");
-
-            output.AppendLine(
-                $"Included Evidence: {result.IncludedEvidenceCount}");
-
-            output.AppendLine(
-                $"Omitted Evidence: {result.OmittedEvidenceCount}");
-
-            output.AppendLine(
-                $"Input Truncated: {result.InputTruncated}");
-
-            output.AppendLine(
-                $"Selection Limit Reached: {result.SelectionLimitReached}");
-        }
-        else
-        {
-            output.AppendLine("Input Scope: N/A");
-        }
-
-        output.AppendLine();
-        output.AppendLine("[AI Response Validation]");
-
-        output.AppendLine(
-            $"Response Validation Attempted: {result.ResponseValidationAttempted}");
-
-        if (result.ResponseValidationAttempted)
-        {
-            output.AppendLine(
-                $"Response Structure Validated: {result.ResponseStructureValidated}");
-
-            output.AppendLine(
-                $"Expected Evidence Count: {result.ExpectedEvidenceCount}");
-
-            output.AppendLine(
-                $"Validated Evidence Count: {result.ValidatedEvidenceCount}");
-
-            output.AppendLine(
-                $"Evidence Reference Validation: " +
-                $"{result.ValidatedEvidenceCount}/{result.ExpectedEvidenceCount}");
-        }
-        else
-        {
-            output.AppendLine("Response Structure Validated: N/A");
-            output.AppendLine("Evidence Reference Validation: N/A");
+            foreach (string warning in result.SemanticQualityWarnings)
+                output.AppendLine($"- {warning}");
         }
 
         output.AppendLine(
-            $"Advisory Content Available: {result.Success}");
+            "Risk Verdict Changed: False");
 
-        // 서비스에서 제공한 제한된 오류 정보만 출력
-        if (!result.Success)
-        {
-            output.AppendLine();
-            output.AppendLine("[AI Failure Information]");
-
-            output.AppendLine(
-                $"Error Code: {Available(result.ErrorCode)}");
-
-            output.AppendLine(
-                $"Error Message: {Available(result.ErrorMessage)}");
-        }
-
-        // 실패 또는 취소된 응답의 생성 내용은 사용하지 않음
+        // AI 생성 실패 시 실패 상태를 명확하게 표시
         if (!result.Success || result.Content is null)
         {
+            output.AppendLine();
+            output.AppendLine("[AI 분석 상태]");
+            output.AppendLine("사용 가능한 AI 설명이 없습니다.");
+
+            if (!string.IsNullOrWhiteSpace(result.ErrorCode))
+                output.AppendLine($"오류 코드: {result.ErrorCode}");
+
             output.AppendLine(
-                "사용 가능한 AI 보조 설명이 없습니다.");
+                "기존 규칙 기반 분석 결과를 기준으로 판단해야 합니다.");
 
             return output.ToString();
         }
@@ -218,96 +100,100 @@ public static class AiReportFormatter
         var content = result.Content;
 
         output.AppendLine();
-        output.AppendLine("[AI Content Provenance]");
+        AppendTextSection(output, "핵심 분석 요약", content.Summary);
 
-        // 증거 설명은 구조화된 생성 출처를 기준으로 집계
-        int ruleEvidence = content.EvidenceExplanations.Count(
-            item => item.IsRuleProtected);
+        AppendTextSection(
+            output,
+            "위험 분석 설명",
+            content.RiskExplanation);
 
-        int llmEvidence = content.EvidenceExplanations.Count(
-            item => string.Equals(
-                item.ExplanationSource,
-                "LLM",
-                StringComparison.Ordinal));
-
-        int otherEvidence =
-            content.EvidenceExplanations.Count -
-            ruleEvidence - llmEvidence;
-
-        // 대응 방안은 최종 포매터의 출처 표시를 기준으로 집계
-        int ruleRecommendations = content.Recommendations.Count(
-            item => item.StartsWith(
-                "[규칙 기반 추가 검증]",
-                StringComparison.Ordinal));
-
-        int llmRecommendations = content.Recommendations.Count(
-            item => item.StartsWith(
-                "[LLM 보조 제안 - 의미 정확성 미검증]",
-                StringComparison.Ordinal));
-
-        int otherRecommendations =
-            content.Recommendations.Count -
-            ruleRecommendations - llmRecommendations;
-
-        output.AppendLine(
-            $"Rule-Based Evidence Explanations: {ruleEvidence}");
-
-        output.AppendLine(
-            $"LLM Evidence Explanations: {llmEvidence}");
-
-        output.AppendLine(
-            $"Other Evidence Explanations: {otherEvidence}");
-
-        output.AppendLine(
-            $"Rule-Based Recommendations: {ruleRecommendations}");
-
-        output.AppendLine(
-            $"LLM Recommendations: {llmRecommendations}");
-
-        output.AppendLine(
-            $"Other Recommendations: {otherRecommendations}");
-
-        output.AppendLine(
-            "Recommendation Provenance Method: Final Output Labels");
-
-        output.AppendLine(
-            "생성 출처 집계는 설명의 의미 정확성을 보증하지 않습니다.");
-
+        // 핵심 증거는 최대 3개까지 표시
         output.AppendLine();
-        output.AppendLine("[AI Summary]");
-        output.AppendLine(content.Summary);
+        output.AppendLine("[주요 증거]");
 
-        output.AppendLine();
-        output.AppendLine("[AI Risk Explanation]");
-        output.AppendLine(content.RiskExplanation);
-
-        output.AppendLine();
-        output.AppendLine("[AI Evidence Explanations]");
-
-        foreach (var item in content.EvidenceExplanations)
+        if (content.EvidenceExplanations.Count == 0)
         {
-            output.AppendLine(
-                $"- {item.Reference} [{item.ExplanationSource}]: {item.Explanation}");
+            output.AppendLine("- 등록된 증거 설명이 없습니다.");
+        }
+        else
+        {
+            foreach (var item in content.EvidenceExplanations.Take(3))
+            {
+                output.AppendLine(
+                    $"- [{item.Reference}] {item.Explanation}");
+            }
+
+            int omitted =
+                content.EvidenceExplanations.Count - 3;
+
+            if (omitted > 0)
+                output.AppendLine($"- 그 외 {omitted}개 증거는 상세 보고서 참조");
         }
 
+        // 개선 권고는 최대 3개까지 표시
+        AppendListSection(
+            output,
+            "핵심 개선 권고",
+            content.Recommendations,
+            3);
+
+        // 분석 한계는 최대 3개까지 표시
+        AppendListSection(
+            output,
+            "분석 한계",
+            content.Limitations,
+            3);
+
         output.AppendLine();
-        output.AppendLine("[AI Recommendations]");
-
-        foreach (var item in content.Recommendations)
-            output.AppendLine($"- {item}");
-
-        output.AppendLine();
-        output.AppendLine("[AI Limitations]");
-
-        foreach (var item in content.Limitations)
-            output.AppendLine($"- {item}");
-
+        output.AppendLine("[최종 안내]");
         output.AppendLine(
-            "- 응답 구조 검증은 설명의 사실 정확성을 보증하지 않습니다.");
-
+            "- AI는 분석 결과의 요약과 설명만 담당합니다.");
         output.AppendLine(
-            "- 생략된 증거가 위험 또는 증거의 부재를 의미하지 않습니다.");
+            "- 위험 등급과 검증 상태는 기존 분석 엔진의 결과를 따릅니다.");
+        output.AppendLine(
+            "- 상세 증거 및 전체 분석 결과는 상세 보고서를 참조하십시오.");
 
         return output.ToString();
     }
+
+    // 일반 설명 영역 출력
+    private static void AppendTextSection(
+        StringBuilder output,
+        string title,
+        string? value)
+    {
+        output.AppendLine();
+        output.AppendLine($"[{title}]");
+
+        output.AppendLine(
+            string.IsNullOrWhiteSpace(value)
+                ? "등록된 내용이 없습니다."
+                : value.Trim());
+    }
+
+    // 목록 형태의 핵심 내용 출력
+    private static void AppendListSection(
+        StringBuilder output,
+        string title,
+        IReadOnlyList<string> items,
+        int maximumItems)
+    {
+        output.AppendLine();
+        output.AppendLine($"[{title}]");
+
+        if (items.Count == 0)
+        {
+            output.AppendLine("- 등록된 내용이 없습니다.");
+            return;
+        }
+
+        foreach (var item in items.Take(maximumItems))
+            output.AppendLine($"- {item}");
+
+        int omitted = items.Count - maximumItems;
+
+        if (omitted > 0)
+            output.AppendLine($"- 그 외 {omitted}개 항목은 상세 보고서 참조");
+    }
 }
+

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.IO;
 using System.Net;
 using System.Text;
@@ -7,36 +7,6 @@ namespace MSIRiskAnalyzer;
 
 public static class ReportExporter
 {
-    // TXT 형식의 분석 보고서 저장
-    public static void ExportText(
-        string savePath,
-        string summary,
-        string evidence,
-        string analysisLimitations = "")
-    {
-        var output = new StringBuilder();
-
-        output.AppendLine("MSI SECURITY ANALYSIS REPORT");
-        output.AppendLine(new string('=', 65));
-        output.AppendLine();
-
-        output.AppendLine("========== ANALYSIS SUMMARY ==========");
-        output.AppendLine(summary);
-        output.AppendLine();
-
-        output.AppendLine("========== DETAILED ANALYSIS ==========");
-        output.AppendLine(evidence);
-
-        output.AppendLine();
-        output.AppendLine("========== ANALYSIS LIMITATIONS ==========");
-        output.AppendLine(GetLimitations(analysisLimitations));
-
-        File.WriteAllText(
-            savePath,
-            output.ToString(),
-            new UTF8Encoding(true));
-    }
-
     // HTML 형식의 분석 보고서 저장
     public static void ExportHtml(
         string savePath,
@@ -434,6 +404,7 @@ public static class ReportExporter
     // 기본 분석 한계와 실제 분석 중 확인된 제한 사항 결합
 
     // 핵심 보고서와 상세 보고서를 분리하여 HTML로 저장
+        // AI 핵심 요약을 먼저 보여주고 상세 증거를 별도 영역에 보존
     public static void ExportSplitHtml(
         string savePath,
         string coreReport,
@@ -445,7 +416,7 @@ public static class ReportExporter
         ArgumentNullException.ThrowIfNull(coreReport);
         ArgumentNullException.ThrowIfNull(detailedReport);
 
-        // 모든 분석 데이터를 HTML 인코딩
+        // 모든 분석 데이터를 HTML 문맥에 맞게 인코딩
         string safeCore = WebUtility.HtmlEncode(coreReport);
         string safeDetail = WebUtility.HtmlEncode(detailedReport);
 
@@ -466,8 +437,10 @@ public static class ReportExporter
             <meta http-equiv="Content-Security-Policy"
                   content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
             <title>MSI Security Analysis Report</title>
+
             <style>
                 * { box-sizing: border-box; }
+
                 body {
                     margin: 0;
                     padding: 32px 20px;
@@ -477,113 +450,194 @@ public static class ReportExporter
                     font-size: 14px;
                     line-height: 1.7;
                 }
-                .container { max-width: 1200px; margin: auto; }
-                header {
-                    background: #0b1220;
-                    color: white;
-                    padding: 32px;
-                    border-radius: 12px;
-                    border-top: 5px solid #2563eb;
-                    margin-bottom: 24px;
+
+                .container {
+                    max-width: 1100px;
+                    margin: auto;
                 }
+
+                header {
+                    background: #0f172a;
+                    color: white;
+                    padding: 34px;
+                    border-radius: 14px;
+                    border-top: 5px solid #2563eb;
+                    margin-bottom: 22px;
+                }
+
                 .brand {
                     color: #93c5fd;
                     font-size: 12px;
                     font-weight: bold;
                     letter-spacing: 2px;
                 }
+
+                header h1 {
+                    margin: 12px 0 6px;
+                    font-size: 28px;
+                }
+
+                header p {
+                    color: #cbd5e1;
+                    margin: 0;
+                }
+
                 nav, section {
                     background: white;
                     border: 1px solid #e2e8f0;
-                    border-radius: 10px;
-                    padding: 24px;
+                    border-radius: 12px;
+                    padding: 25px;
                     margin-bottom: 20px;
                 }
-                nav a { color: #1d4ed8; margin-right: 18px; }
-                h2 {
-                    font-size: 20px;
-                    color: #0f172a;
-                    border-bottom: 1px solid #e2e8f0;
-                    padding-bottom: 12px;
+
+                nav a {
+                    color: #1d4ed8;
+                    margin-right: 18px;
+                    text-decoration: none;
+                    font-weight: 600;
                 }
+
+                nav a:hover { text-decoration: underline; }
+
+                h2 {
+                    font-size: 19px;
+                    color: #0f172a;
+                    margin: 0 0 18px;
+                    padding-bottom: 12px;
+                    border-bottom: 1px solid #e2e8f0;
+                }
+
+                .ai {
+                    border: 1px solid #ddd6fe;
+                    border-top: 4px solid #7c3aed;
+                    background: #ffffff;
+                }
+
+                .ai-label {
+                    display: inline-block;
+                    padding: 4px 10px;
+                    border-radius: 20px;
+                    background: #f3e8ff;
+                    color: #6b21a8;
+                    font-size: 11px;
+                    font-weight: bold;
+                    margin-bottom: 12px;
+                }
+
+                .boundary {
+                    background: #f5f3ff;
+                    border-left: 4px solid #7c3aed;
+                    padding: 13px 16px;
+                    margin-bottom: 18px;
+                    border-radius: 5px;
+                    color: #4c1d95;
+                }
+
+                .core { border-left: 4px solid #2563eb; }
+                .detail { border-left: 4px solid #64748b; }
+
+                .limitations {
+                    border-left: 4px solid #94a3b8;
+                    background: #f8fafc;
+                }
+
                 pre {
                     white-space: pre-wrap;
                     overflow-wrap: anywhere;
                     font-family: Consolas, 'Malgun Gothic', monospace;
                     font-size: 13px;
+                    line-height: 1.75;
                     background: #f8fafc;
                     border: 1px solid #e2e8f0;
-                    border-radius: 7px;
+                    border-radius: 8px;
                     padding: 20px;
                     margin: 0;
                 }
-                .core { border-left: 4px solid #2563eb; }
-                .detail { border-left: 4px solid #64748b; }
-                .ai { border-left: 4px solid #7c3aed; }
-                .boundary {
-                    background: #f8fafc;
-                    border-left: 4px solid #64748b;
-                    padding: 14px;
-                    margin-bottom: 16px;
+
+                .ai pre {
+                    background: #fcfaff;
+                    border-color: #ede9fe;
                 }
+
                 footer {
                     text-align: center;
                     color: #64748b;
                     padding: 20px;
                     font-size: 12px;
                 }
+
                 @media(max-width:640px) {
                     body { padding: 12px; }
                     header, section, nav { padding: 18px; }
+                    header h1 { font-size: 22px; }
                     pre { padding: 12px; }
+                    nav a {
+                        display: inline-block;
+                        margin: 4px 10px 4px 0;
+                    }
                 }
+
                 @media print {
                     body { background: white; padding: 0; }
                     nav { display: none; }
-                    section { border: none; padding: 10px 0; }
+                    section { break-inside: avoid; }
                     pre { background: white; }
                 }
             </style>
         </head>
+
         <body>
         <main class="container">
+
             <header>
                 <div class="brand">MSI SECURITY ANALYZER</div>
                 <h1>MSI Security Analysis Report</h1>
                 <p>Evidence-based Security Assessment</p>
             </header>
+
             <nav aria-label="보고서 목차">
                 <strong>REPORT NAVIGATION</strong>
                 <p>
-                    <a href="#core">핵심 보고서</a>
-                    <a href="#detail">상세 보고서</a>
-                    <a href="#ai">AI 분석</a>
+                    <a href="#ai">AI 핵심 요약</a>
+                    <a href="#core">핵심 분석 결과</a>
+                    <a href="#detail">상세 증거</a>
                     <a href="#limitations">분석 한계</a>
                 </p>
             </nav>
-            <section id="core" class="core">
-                <h2>01. 핵심 분석 결과</h2>
-                <pre>{{safeCore}}</pre>
-            </section>
-            <section id="detail" class="detail">
-                <h2>02. 상세 분석 결과</h2>
-                <pre>{{safeDetail}}</pre>
-            </section>
+
             <section id="ai" class="ai">
-                <h2>03. AI 보조 분석</h2>
+                <div class="ai-label">AI ASSISTED SUMMARY</div>
+                <h2>01. AI 핵심 보안 분석</h2>
+
                 <div class="boundary">
-                    AI 설명은 기존 규칙 기반 위험 판정을 변경하지 않습니다.
+                    AI는 분석 결과의 요약과 설명만 담당합니다.
+                    위험 등급과 검증 상태는 기존 규칙 기반 분석 결과를 따릅니다.
                 </div>
+
                 <pre>{{safeAi}}</pre>
             </section>
-            <section id="limitations">
+
+            <section id="core" class="core">
+                <h2>02. 핵심 분석 결과</h2>
+                <pre>{{safeCore}}</pre>
+            </section>
+
+            <section id="detail" class="detail">
+                <h2>03. 상세 분석 및 증거</h2>
+                <pre>{{safeDetail}}</pre>
+            </section>
+
+            <section id="limitations" class="limitations">
                 <h2>04. 분석 한계 및 검증 범위</h2>
-                <div class="boundary">
-                    위험 후보의 관측은 실제 비인가 권한상승 성공을 의미하지 않습니다.
-                </div>
                 <pre>{{safeLimitations}}</pre>
             </section>
-            <footer>MSI Security Analyzer | Security Assessment Report</footer>
+
+            <footer>
+                MSI Security Analyzer | Security Assessment Report
+                <br>
+                AI explanations are advisory and do not alter rule-based verdicts.
+            </footer>
+
         </main>
         </body>
         </html>

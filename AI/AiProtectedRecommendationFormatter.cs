@@ -3,7 +3,7 @@ namespace MSIRiskAnalyzer;
 // 기존 증거와 검증 상태를 기반으로 추가 확인 방안 생성
 public static class AiProtectedRecommendationFormatter
 {
-    public const string FormatterVersion = "1.3.0";
+    public const string FormatterVersion = "1.4.0";
 
     public static IReadOnlyList<string> Build(
         AiAnalysisInput input,
@@ -240,9 +240,21 @@ public static class AiProtectedRecommendationFormatter
             .Distinct(StringComparer.Ordinal)
             .Take(3))
         {
+            string protectedRecommendation =
+                ProtectRecommendation(item);
+
+            // 사실과 일치하지 않는 LLM 제안만 개별 제외
+            string? validationError =
+                AiFactConsistencyValidator.ValidateRecommendationClaims(
+                    input,
+                    protectedRecommendation);
+
+            if (validationError != null)
+                continue;
+
             Add(
                 "[LLM 보조 제안 - 의미 정확성 미검증] " +
-                ProtectRecommendation(item));
+                protectedRecommendation);
         }
 
         return Array.AsReadOnly(

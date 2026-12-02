@@ -99,7 +99,7 @@ public static class OllamaOutputSchema
                     }
                 },
 
-                recommendations = TextArraySchema(),
+                recommendations = TextArraySchema(minItems: 0),
 
                 limitations = TextArraySchema()
             }
@@ -116,12 +116,12 @@ public static class OllamaOutputSchema
         };
     }
 
-    private static object TextArraySchema()
+    private static object TextArraySchema(int minItems = 1)
     {
         return new
         {
             type = "array",
-            minItems = 1,
+            minItems,
             maxItems = 3,
             items = TextSchema(500)
         };

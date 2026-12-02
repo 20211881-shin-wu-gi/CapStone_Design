@@ -1,4 +1,4 @@
-using System.Text;
+﻿using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
@@ -281,12 +281,14 @@ public static class AiResponseValidator
             if (!TryReadTextArray(
                     root,
                     "recommendations",
-                    out var recommendations))
+                    out var recommendations,
+                    out var recommendationFailure,
+                    allowEmpty: true,
+                    removeDuplicates: true))
             {
                 return Failure(
-                    "InvalidRecommendations",
-                    "AI 대응 방안의 형식 또는 개수가 "
-                    + "올바르지 않습니다.",
+                    "InvalidRecommendations:" + recommendationFailure,
+                    "AI 대응 방안 검증 실패: " + recommendationFailure,
                     expectedCount,
                     explanations.Count);
             }
@@ -294,12 +296,12 @@ public static class AiResponseValidator
             if (!TryReadTextArray(
                     root,
                     "limitations",
-                    out var limitations))
+                    out var limitations,
+                    out var limitationsFailure))
             {
                 return Failure(
-                    "InvalidLimitations",
-                    "AI 분석 한계의 형식 또는 개수가 "
-                    + "올바르지 않습니다.",
+                    "InvalidLimitations:" + limitationsFailure,
+                    "AI 분석 한계 검증 실패: " + limitationsFailure,
                     expectedCount,
                     explanations.Count);
             }
@@ -445,16 +447,35 @@ public static class AiResponseValidator
     private static bool TryReadTextArray(
         JsonElement root,
         string propertyName,
-        out string[] values)
+        out string[] values,
+        out string failureReason,
+        bool allowEmpty = false,
+        bool removeDuplicates = false)
     {
         values = Array.Empty<string>();
+        failureReason = "";
 
-        if (!root.TryGetProperty(
-                propertyName,
-                out var array) ||
-            array.ValueKind != JsonValueKind.Array ||
-            array.GetArrayLength() is < 1 or > MaxListItems)
+        if (!root.TryGetProperty(propertyName, out var array))
         {
+            failureReason = "MissingArray";
+            return false;
+        }
+
+        if (array.ValueKind != JsonValueKind.Array)
+        {
+            failureReason = "InvalidArrayType";
+            return false;
+        }
+
+        if (!allowEmpty && array.GetArrayLength() == 0)
+        {
+            failureReason = "EmptyArray";
+            return false;
+        }
+
+        if (array.GetArrayLength() > MaxListItems)
+        {
+            failureReason = "TooManyItems";
             return false;
         }
 
@@ -465,12 +486,48 @@ public static class AiResponseValidator
 
         foreach (var item in array.EnumerateArray())
         {
+            if (item.ValueKind != JsonValueKind.String)
+            {
+                failureReason = "InvalidItemType";
+                return false;
+            }
+
+            string rawText = item.GetString() ?? "";
+
+            if (string.IsNullOrWhiteSpace(rawText))
+            {
+                failureReason = "EmptyItem";
+                return false;
+            }
+
+            if (rawText.Length > MaxListItemLength)
+            {
+                failureReason = "ItemTooLong";
+                return false;
+            }
+
+            if (!KoreanPattern.IsMatch(rawText))
+            {
+                failureReason = "MissingKoreanText";
+                return false;
+            }
+
             if (!TryReadTextValue(
                     item,
                     MaxListItemLength,
-                    out var text) ||
-                !uniqueItems.Add(text))
+                    out var text))
             {
+                failureReason = "InvalidText";
+                return false;
+            }
+
+            // 대응 방안에 한해서 동일한 중복 문장은 첫 항목만 유지
+            if (!uniqueItems.Add(text))
+            {
+                if (removeDuplicates)
+                    continue;
+
+                failureReason = "DuplicateItem";
                 return false;
             }
 
@@ -478,10 +535,8 @@ public static class AiResponseValidator
         }
 
         values = items.ToArray();
-
         return true;
     }
-
     private static AiResponseValidationResult Failure(
         string errorCode,
         string errorMessage,

@@ -13,4 +13,7 @@
     <Compile Remove="**\obj\**\*.cs" />
     <Compile Remove="**\bin\**\*.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="Backups\**\*.cs" />
+  </ItemGroup>
 </Project>

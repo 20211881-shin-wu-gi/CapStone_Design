@@ -559,11 +559,11 @@ public sealed class SysmonForm : Form
 
         using var dialog = new SaveFileDialog
         {
-            Title = "Sysmon 분석 보고서 저장",
-            Filter = "TXT 보고서 (*.txt)|*.txt|" +
-                     "HTML 보고서 (*.html)|*.html",
+            Title = "\u0053ysmon \uBD84\uC11D \uBCF4\uACE0\uC11C \uC800\uC7A5",
+            Filter = "HTML \uBCF4\uACE0\uC11C (*.html)|*.html",
+            DefaultExt = "html",
             FileName =
-                $"Sysmon_Report_{DateTime.Now:yyyyMMdd_HHmmss}",
+                $"Sysmon_Report_{DateTime.Now:yyyyMMdd_HHmmss}.html",
             AddExtension = true,
             OverwritePrompt = true
         };
@@ -590,28 +590,17 @@ public sealed class SysmonForm : Form
                 SysmonResultFormatter.FormatLimitations(
                     currentAnalysis);
 
-            // 기존 HTML 인코딩 및 TXT 저장 모듈 재사용
-            if (dialog.FilterIndex == 2)
-            {
-                ReportExporter.ExportHtml(
-                    dialog.FileName,
-                    summary,
-                    evidence,
-                    limitations);
-            }
-            else
-            {
-                ReportExporter.ExportText(
-                    dialog.FileName,
-                    summary,
-                    evidence,
-                    limitations);
-            }
+            // HTML 보고서만 생성
+            ReportExporter.ExportHtml(
+                dialog.FileName,
+                summary,
+                evidence,
+                limitations);
 
             MessageBox.Show(
                 this,
-                "Sysmon 분석 보고서를 저장했습니다.",
-                "보고서 저장",
+                "\u0053ysmon \uBD84\uC11D HTML \uBCF4\uACE0\uC11C \uC800\uC7A5 \uC644\uB8CC",
+                "\uBCF4\uACE0\uC11C \uC800\uC7A5",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
         }
@@ -619,8 +608,8 @@ public sealed class SysmonForm : Form
         {
             MessageBox.Show(
                 this,
-                "보고서 저장 실패: " + ex.GetType().Name,
-                "오류",
+                "\uBCF4\uACE0\uC11C \uC800\uC7A5 \uC2E4\uD328: " + ex.GetType().Name,
+                "\uC624\uB958",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
         }

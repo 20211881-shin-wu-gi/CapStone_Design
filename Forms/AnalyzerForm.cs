@@ -40,6 +40,7 @@ public class AnalyzerForm : Form
 
     // 마지막 MSI 분석에 대한 통합 위험 판정 결과
     private IntegratedRiskAnalysisResult? latestIntegratedRisk;
+    private AiAnalysisInput? latestAiInput;
 
     // 마지막으로 완료된 MSI 분석 보고서 데이터
     private string reportSummary = "";
@@ -49,8 +50,6 @@ public class AnalyzerForm : Form
 
     // 분석 완료 여부
     private bool reportReady = false;
-
-    private string latestIntegrityReport = "";
 
     // 보고서 저장 버튼
     private readonly Button reportButton;
@@ -99,51 +98,6 @@ public class AnalyzerForm : Form
         header.Controls.Add(subTitle);
         Controls.Add(header);
 
-        // 독립적인 증거 파일 무결성 검사 창
-        var integrityButton = new Button
-        {
-            Text = "증거 무결성 검사",
-            Location = new Point(530, 15),
-            Size = new Size(185, 43),
-            BackColor = Color.FromArgb(51, 65, 85),
-            ForeColor = Color.White,
-            FlatStyle = FlatStyle.Flat,
-            Font = new Font("Malgun Gothic", 10)
-        };
-
-        integrityButton.FlatAppearance.BorderSize = 0;
-
-        integrityButton.Click += (_, _) =>
-        {
-            using var integrityForm =
-                new EvidenceIntegrityForm(selectedMsiPath);
-
-            integrityForm.ShowDialog(this);
-
-            var integrityResult = integrityForm.LatestResult;
-
-            if (integrityResult != null &&
-                reportReady &&
-                latestDynamicEvidence != null &&
-                integrityForm.MatchesMsiPath(selectedMsiPath))
-            {
-                DynamicEvidenceIntegrityLinker.Attach(
-                    latestDynamicEvidence,
-                    integrityResult);
-
-                // 기존 보고서와 별도로 무결성 결과 보관
-                latestIntegrityReport =
-                    EvidenceIntegrityFormatter.Format(
-                        integrityResult);
-
-                resultBox.AppendText(
-                    Environment.NewLine +
-                    latestIntegrityReport);
-            }
-        };
-
-        header.Controls.Add(integrityButton);
-
         // 기존 헤더 버튼과 겹치지 않는 추가 분석 메뉴
         var comparisonMenu = new ContextMenuStrip();
 
@@ -160,45 +114,6 @@ public class AnalyzerForm : Form
         };
 
         comparisonMenu.Items.Add(comparisonItem);
-
-        // 독립적인 다중 MSI 비교 분석 메뉴
-        var multiComparisonItem =
-            new ToolStripMenuItem("다중 MSI 비교 분석");
-
-        multiComparisonItem.Click += (_, _) =>
-        {
-            using var multiForm =
-                new MsiMultiAnalysisForm(selectedMsiPath);
-
-            multiForm.ShowDialog(this);
-        };
-
-        comparisonMenu.Items.Add(multiComparisonItem);
-
-        var integratedRiskItem =
-            new ToolStripMenuItem("통합 위험 판정");
-
-        integratedRiskItem.Click += (_, _) =>
-        {
-            if (!reportReady || latestIntegratedRisk == null)
-            {
-                MessageBox.Show(
-                    this,
-                    "통합 위험 판정이 포함된 MSI 분석을 먼저 완료해 주세요.",
-                    "통합 위험 판정",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
-
-                return;
-            }
-
-            using var riskForm =
-                new IntegratedRiskForm(latestIntegratedRisk);
-
-            riskForm.ShowDialog(this);
-        };
-
-        comparisonMenu.Items.Add(integratedRiskItem);
 
         // 기존 제목 영역에서 추가 분석 메뉴 제공
         var additionalAnalysisButton = new Button
@@ -226,27 +141,6 @@ public class AnalyzerForm : Form
 
         header.Controls.Add(additionalAnalysisButton);
         additionalAnalysisButton.BringToFront();
-
-
-        // 독립적인 파일 접근 권한 검사 버튼
-        var effectiveAccessButton = new Button
-        {
-            Text = "파일 접근 권한 검사",
-            Location = new Point(930, 15),
-            Size = new Size(185, 43),
-            BackColor = Color.FromArgb(51, 65, 85),
-            ForeColor = Color.White,
-            Font = new Font("Malgun Gothic", 9, FontStyle.Bold),
-            FlatStyle = FlatStyle.Flat,
-            Cursor = Cursors.Hand
-        };
-
-        effectiveAccessButton.FlatAppearance.BorderSize = 0;
-
-        effectiveAccessButton.Click += (_, _) =>
-            SelectEffectiveAccessFile();
-
-        header.Controls.Add(effectiveAccessButton);
 
 
         // 분석 보고서 저장 버튼
@@ -427,10 +321,8 @@ public class AnalyzerForm : Form
             new Button[]
             {
                 selectButton,
-                effectiveAccessButton,
                 logButton,
                 sysmonButton,
-                integrityButton,
                 additionalAnalysisButton,
                 aiAnalysisButton,
                 reportButton
@@ -457,19 +349,18 @@ public class AnalyzerForm : Form
     // 현재 통합 위험 판정에 대한 AI 보조 분석 창 표시
     private void OpenAiAnalysis()
     {
-        if (!reportReady || latestIntegratedRisk == null)
+        if (!reportReady || latestAiInput == null)
             return;
 
-        var source = latestIntegratedRisk;
+        var source = latestAiInput;
 
         using var form = new AiAnalysisForm(
             source, latestAiAnalysis);
 
         form.ShowDialog(this);
 
-        // 현재 분석 결과와 연결된 경우에만 보관
         if (reportReady &&
-            ReferenceEquals(source, latestIntegratedRisk))
+            ReferenceEquals(source, latestAiInput))
         {
             latestAiAnalysis = form.LatestResult;
         }
@@ -496,13 +387,10 @@ public class AnalyzerForm : Form
         using var dialog = new SaveFileDialog
         {
             Title = "MSI 보안 분석 보고서 저장",
-            Filter =
-                "HTML 보고서 (*.html)|*.html|" +
-                "텍스트 보고서 (*.txt)|*.txt",
-
+            Filter = "HTML 보고서 (*.html)|*.html",
+            DefaultExt = "html",
             FileName =
-                $"{baseName}_SecurityReport_{DateTime.Now:yyyyMMdd_HHmmss}",
-
+                $"{baseName}_SecurityReport_{DateTime.Now:yyyyMMdd_HHmmss}.html",
             FilterIndex = 1,
             AddExtension = true,
             OverwritePrompt = true
@@ -513,63 +401,27 @@ public class AnalyzerForm : Form
 
         try
         {
-            string extension =
-                Path.GetExtension(dialog.FileName)
-                    .ToLowerInvariant();
-
-            // 기존 통합 위험 판정 결과로 핵심 보고서 생성
             string coreReport =
                 CoreReportFormatter.Format(latestIntegratedRisk);
 
-            // 기존 상세 분석 및 증거 보존
-            string detailedReport =
-                reportEvidence +
-                Environment.NewLine +
-                latestIntegrityReport;
+            string detailedReport = reportEvidence;
 
-            // AI 설명은 별도 영역으로 분리
             string aiReport =
                 AiReportFormatter.Format(
                     latestIntegratedRisk,
                     latestAiAnalysis);
 
-            if (extension == ".html")
-            {
-                ReportExporter.ExportSplitHtml(
-                    dialog.FileName,
-                    coreReport,
-                    detailedReport,
-                    aiReport,
-                    reportLimitations);
-            }
-            else if (extension == ".txt")
-            {
-                string textEvidence =
-                    detailedReport +
-                    Environment.NewLine +
-                    aiReport;
-
-                ReportExporter.ExportText(
-                    dialog.FileName,
-                    coreReport,
-                    textEvidence,
-                    reportLimitations);
-            }
-            else
-            {
-                MessageBox.Show(
-                    this,
-                    "HTML 또는 TXT 형식으로 저장해 주세요.",
-                    "지원하지 않는 형식",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Warning);
-
-                return;
-            }
+            // HTML 형식의 통합 보고서 생성
+            ReportExporter.ExportSplitHtml(
+                dialog.FileName,
+                coreReport,
+                detailedReport,
+                aiReport,
+                reportLimitations);
 
             MessageBox.Show(
                 this,
-                "보고서 저장 완료",
+                "HTML 보고서 저장이 완료되었습니다.",
                 "MSI 보안 분석",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Information);
@@ -578,7 +430,7 @@ public class AnalyzerForm : Form
         {
             MessageBox.Show(
                 this,
-                "보고서 저장 실패:\r\n" + ex.Message,
+                "보고서 저장에 실패했습니다:\r\n" + ex.Message,
                 "저장 오류",
                 MessageBoxButtons.OK,
                 MessageBoxIcon.Error);
@@ -586,65 +438,6 @@ public class AnalyzerForm : Form
     }
 
     // MSI 분석과 별도로 일반 파일의 접근 권한 검사
-    private void SelectEffectiveAccessFile()
-    {
-        using var dialog = new OpenFileDialog
-        {
-            Filter = "모든 파일 (*.*)|*.*",
-            Title = "접근 권한을 검사할 파일 선택",
-            CheckFileExists = true,
-            Multiselect = false
-        };
-
-        // 파일 선택을 취소하면 기존 화면 유지
-        if (dialog.ShowDialog(this) != DialogResult.OK)
-            return;
-
-        try
-        {
-            // 기존 유효 권한 분석 모듈 재사용
-            string result =
-                EffectiveAccessAnalyzer.Analyze(dialog.FileName);
-
-            // 기존 MSI 분석 결과와 혼동하지 않도록
-            // 독립적인 결과 창에 접근 검사 결과 표시
-            using var window = new Form
-            {
-                Text = "Effective Access Analysis",
-                Size = new Size(850, 420),
-                MinimumSize = new Size(600, 300),
-                StartPosition = FormStartPosition.CenterParent,
-                BackColor = Background,
-                ForeColor = TextPrimary
-            };
-
-            var accessResultBox = new TextBox
-            {
-                Multiline = true,
-                ReadOnly = true,
-                ScrollBars = ScrollBars.Both,
-                WordWrap = false,
-                Dock = DockStyle.Fill,
-                Font = new Font("Consolas", 10),
-                BackColor = Color.FromArgb(15, 23, 42),
-                ForeColor = TextPrimary,
-                Text = result
-            };
-
-            window.Controls.Add(accessResultBox);
-            window.ShowDialog(this);
-        }
-        catch (Exception ex)
-        {
-            MessageBox.Show(
-                this,
-                "파일 접근 권한 검사 실패:\r\n" + ex.Message,
-                "분석 오류",
-                MessageBoxButtons.OK,
-                MessageBoxIcon.Error);
-        }
-    }
-
     private Panel MakePanel(int x, int y, int width, int height)
     {
         var panel = new Panel
@@ -702,11 +495,11 @@ public class AnalyzerForm : Form
         reportReady = false;
         latestDynamicEvidence = null;
         latestIntegratedRisk = null;
+            latestAiInput = null;
 
         // 이전 MSI의 AI 설명이 재사용되지 않도록 초기화
         latestAiAnalysis = null;
         aiAnalysisButton.Enabled = false;
-        latestIntegrityReport = "";
         reportSummary = "";
         reportEvidence = "";
         reportLimitations = "";
@@ -1864,10 +1657,7 @@ public class AnalyzerForm : Form
                 // 집계 결과를 기반으로 종합 위험 등급 표시
                 riskValue.Text = analysisSummary.OverallRisk;
 
-                riskValue.ForeColor =
-                    analysisSummary.OverallRisk == "NOT DETECTED"
-                        ? TextMuted
-                        : Warning;
+                riskValue.ForeColor = Warning;
 
                 // 전체 ACL 분석 결과 표시
                 writableValue.Text = analysisSummary.OverallAcl;
@@ -1880,7 +1670,7 @@ public class AnalyzerForm : Form
 
                 // 일반 제품 분석에서는 동적 실행 검증을 수행하지 않음
                 verificationValue.Text = "NOT PERFORMED";
-                verificationValue.ForeColor = TextMuted;
+                verificationValue.ForeColor = Warning;
 
                 // 종합 분석 결과에 따른 위험 설명 생성
                 reasonValue.Text = analysisSummary.OverallRisk switch
@@ -1944,7 +1734,6 @@ public class AnalyzerForm : Form
 
                     // 새로운 MSI 분석에는 이전 무결성 결과를 재사용하지 않음
                     latestDynamicEvidence = integrated;
-                    latestIntegrityReport = "";
 
                     dynamicSummary =
                         DynamicEvidenceResultFormatter.FormatSummary(
@@ -2063,24 +1852,37 @@ public class AnalyzerForm : Form
 
                     latestIntegratedRisk = integratedResult;
 
-                    // 두 규칙 기반 위험 판정을 명확하게 구분
-                    riskValue.Text =
-                        $"기존: {analysisSummary.OverallRisk}" +
-                        Environment.NewLine +
-                        $"통합: {integratedResult.Risk}";
+                    // 기존 통합 분석 결과를 AI 전용 입력 모델로 변환
+                    try
+                    {
+                        latestAiInput =
+                            AiAnalysisInputBuilder.Build(integratedResult);
+                    }
+                    catch (Exception ex) when (
+                        ex is not OutOfMemoryException &&
+                        ex is not AccessViolationException)
+                    {
+                        // AI 입력 생성 실패가 기존 위험 판정에 영향을 주지 않도록 처리
+                        latestAiInput = null;
 
-                    riskValue.ForeColor =
-                        UiStatusPresenter.GetRiskColor(
-                            integratedResult.Risk);
+                        output.AppendLine();
+                        output.AppendLine(
+                            "AI Input Preparation: UNAVAILABLE");
+                        output.AppendLine(
+                            $"Reason: {ex.GetType().Name}");
+                    }
+
+                    // 두 규칙 기반 위험 판정을 명확하게 구분
+                    riskValue.Text = analysisSummary.OverallRisk;
+riskValue.ForeColor = Warning;
                 }
                 catch (Exception ex)
                 {
                     latestIntegratedRisk = null;
+            latestAiInput = null;
 
-                    riskValue.Text =
-                        $"기존: {analysisSummary.OverallRisk}" +
-                        Environment.NewLine +
-                        "통합: UNAVAILABLE";
+                    riskValue.Text = analysisSummary.OverallRisk;
+riskValue.ForeColor = Warning;
 
                     output.AppendLine();
                     output.AppendLine(
@@ -2111,7 +1913,7 @@ public class AnalyzerForm : Form
 
                 // 통합 위험 판정이 존재할 때만 AI 분석 허용
                 aiAnalysisButton.Enabled =
-                    latestIntegratedRisk != null;
+                    latestAiInput != null;
             }
             finally
             {
@@ -2151,10 +1953,10 @@ public class AnalyzerForm : Form
             reportReady = false;
             latestDynamicEvidence = null;
             latestIntegratedRisk = null;
+            latestAiInput = null;
 
             latestAiAnalysis = null;
             aiAnalysisButton.Enabled = false;
-            latestIntegrityReport = "";
             reportButton.Enabled = false;
 
             // 미완료 분석 및 이전 보고서 데이터 초기화
